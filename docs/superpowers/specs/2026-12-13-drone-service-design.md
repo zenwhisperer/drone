@@ -185,7 +185,8 @@ typedef struct {
   - PID/trim/飞行模式配置；
   - OTA 上传；
   - “重启回飞行”。
-- `GET /api/status`：JSON 状态，包含 `version`、`free_heap`、`wifi_state`、`slot`（运行槽 0/1）、`active_flight_slot`（自检后写入的已确认槽）、`running_partition`。
+- `GET /api/status`：JSON 状态，包含 `version`、`free_heap`、`wifi_state`、`battery`（`valid`、`voltage_v`、`voltage_mv`、`percent`、`low`、`critical`）、`slot`（运行槽 0/1）、`active_flight_slot`（自检后写入的已确认槽）、`running_partition`。
+- `GET /api/battery`：独立的电池状态接口，字段同 `status.battery`；Service 模式首次调用时初始化 ADC 并读取 GPIO2（`VBAT/2`）。
 - `GET/POST /api/wifi`：读取/保存 3 路 Wi-Fi（优先级、启用、SSID/密码）。密码写入后不回显；密码留空表示保留同 SSID 旧密码。保存后先返回 HTTP 200，延迟 1 秒再断开 STA 并按新配置重连，避免浏览器把成功保存误报为网络失败。
 - `GET/POST /api/config`：精选配置（PID/trim/飞行模式/认证密码）。
 - `POST /api/ota`：原始二进制上传（`application/octet-stream`），写非活动槽。
@@ -195,7 +196,15 @@ typedef struct {
 - 上传进度由浏览器 XHR 显示；OTA 写入期间喂 WDT。
 - 测试脚本：`tools/test/test_web_api.py`（默认安全用例；`--negative-ota` 才执行会擦写备用槽的拒绝测试）。
 
-### 8.3 精选配置范围
+### 8.3 电池
+
+- 硬件：1S LiPo，GPIO2/ADC1 测量 `VBAT/2`；恢复固件后固件再乘 2。
+- 百分比曲线沿用 PM 代码：3.00 V = 0%，4.10 V = 90%（每 10% 一档，段内线性插值）；`low` = 电压 < 3.20 V，`critical` = 电压 < 3.00 V。
+- 正常飞行模式：`pmTask` 启动后打印一次 `PM: Battery x.xx V (yy%)`；`pm.vbat`/`pm.batteryLevel` 仍可通过 CRTP 日志读取。
+- Service 模式：`/api/battery` 直接初始化 ADC 读取，不启动 PM 任务。
+- 若读到约 2.5 V 且电池未接，通常是 USB 5 V 经分压后的值，不代表真实电池；需用万用表确认电池连接和电压。
+
+### 8.4 精选配置范围
 
 **可写：**
 
@@ -261,10 +270,10 @@ typedef struct {
 
 当前 Task 6 固件实测：
 
-- 静态 DIRAM：剩余 **520 B**（`.bss` 71,576 B，`.data` 20,816 B）。低于最初 2 KB 建议，是已知硬化项；Service 的 `drone_config_t`、HTTPD 16 KB 栈、Wi-Fi 3 路 profiles 都在堆上。
-- 正常飞行模式：Free heap **36,108 B**（APSTA + 3 路配置管理器 + D9 + Service 入口任务），≥20 KB。
-- Service 模式：`Free heap after HTTP start` **44,904 B**（含 HTTPD 16 KB 栈），≥20 KB。
-- App 镜像：**1,006,560 B**；AB 槽 1,875 KiB，余量约 49%。
+- 静态 DIRAM：剩余 **512 B**（`.bss` 71,584 B，`.data` 20,816 B）。低于最初 2 KB 建议，是已知硬化项；Service 的 `drone_config_t`、HTTPD 16 KB 栈、Wi-Fi 3 路 profiles 都在堆上。
+- 正常飞行模式：Free heap **36,364 B**（APSTA + 3 路配置管理器 + D9 + Service 入口任务），≥20 KB。
+- Service 模式：`Free heap after HTTP start` **45,364 B**（含 HTTPD 16 KB 栈），≥20 KB。
+- App 镜像：**1,008,192 B**；AB 槽 1,875 KiB，余量约 49%。
 - 结论：runtime gate 通过；静态余量紧，后续任务不得再加大块静态缓冲，配置运行时使用堆或现有全局。
 - 后续若静态余量不足：把 `wifi_manager` 的 301 B profiles 等小静态块移到堆；不要缩减飞控任务栈。
 - PSRAM 当前未启用；不是默认方案。
@@ -300,7 +309,7 @@ typedef struct {
 - Task 6：默认配置启动日志 `angle=30.0 yaw=90.0 thrust=1000-60000 trim=0.0/0.0 x=1`，PID `att 5.30/5.30/6.00 rate 190/190/120`；写入自定义配置后日志为 `angle=20.0 yaw=60.0 thrust=1500-50000 trim=3.0/0.0 x=0`、PID `att 7.50/5.30/6.00`；恢复默认后再次验证。
 - Task 6：越界配置 `max_angle=46` 被 API 400 拒绝且配置不变；硬复位后从 `ota_1` 启动并重新应用配置。
 - 最终审查修复：arm 状态只在 stabilizer 任务用统一毫秒时基更新（双时基 bug 已移除）；已解锁时禁止 STA 扫描/切换，OTA 期间暂停扫描；非镜像上传在前 512 字节校验阶段被拒绝，串口无 `writing to ota_x`；自检失败对 pending 镜像自动回滚；构建/烧录脚本拒绝非 AB 的 `sdkconfig`。
-- 最终 Web API：22/22 安全用例、24/24 含 Wi-Fi 保存、28/28 含损坏镜像拒绝；非镜像 400 且未擦除备用槽。
+- 最终 Web API：27/27 安全用例、29/29 含 Wi-Fi 保存；损坏镜像拒绝路径 PASS；非镜像 400 且未擦除备用槽。
 - 全片擦除 + 重新烧录 + `wifi_cfg` 恢复 PASS；`flash_bootstrap.sh --erase --yes` 实测。
 - 实时 arm（低推力 1200）：`Armed=1` → 零油门约 1.1 s `Armed=0` → 再解锁 → 失联约 1 s `Armed=0`；同时打印 `radio gated while armed/paused`。
 - 限速 OTA 到 `ota_1` 中途硬复位：重启仍从 `ota_0` 启动，未完成槽未被选择，随后成功 OTA 修复。
@@ -317,7 +326,7 @@ typedef struct {
 5. **3 路 Wi-Fi 自动切换**：已加 armed 时禁止扫描、OTA 时暂停扫描、SSID 白名单；仍需两个额外 2.4 GHz SSID 做实网切换测试。
 6. **D9 灯效**：上传 100 ms 快闪和连接瞬间的即时切换尚未实现；当前用连接/连接中/错误三态。
 7. **安全**：Basic Auth 默认密码；`/api/config` 会回显密码；SSID 用 innerHTML 渲染；无 CSRF token；量产前应改为只写密码、安全渲染和 Origin/Token 校验。
-8. **内存**：静态 DIRAM 仅剩 520 B；后续不得新增静态大缓冲。
+8. **内存**：静态 DIRAM 仅剩 512 B；后续不得新增静态大缓冲。
 9. **低电压/电池**：Service 模式状态页无电池电压，OTA 无低电压拒绝；需硬件 PM 接入后补。
 
 ## 14. 实施顺序

@@ -86,6 +86,22 @@ def main() -> int:
     c.check("index served", r.status_code == 200 and "ESP-Drone Service Mode" in r.text,
             f"got {r.status_code}")
 
+    r = requests.get(base + "/api/battery", timeout=args.timeout)
+    c.check("battery requires auth", r.status_code == 401,
+            f"got {r.status_code}")
+    r = get("/api/battery")
+    battery = r.json() if r.status_code == 200 else {}
+    c.check("battery 200", r.status_code == 200, f"got {r.status_code}")
+    c.check("battery has valid flag", "valid" in battery, str(battery))
+    if battery.get("valid"):
+        c.check("battery has voltage/percent",
+                battery.get("voltage_v", 0) > 0 and
+                battery.get("percent", 255) <= 90,
+                str(battery))
+    status_battery = status.get("battery", {})
+    c.check("status includes battery", "valid" in status_battery,
+            str(status))
+
     r = get("/api/config")
     before = r.json() if r.status_code == 200 else None
     c.check("config 200", r.status_code == 200, f"got {r.status_code}")

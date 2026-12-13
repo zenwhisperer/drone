@@ -106,7 +106,8 @@ Service 模式下：
 
 接口：
 
-- `GET /api/status`：版本、堆、Wi-Fi 状态、`slot`、`active_flight_slot`、运行分区。
+- `GET /api/status`：版本、堆、Wi-Fi 状态、`battery`、`slot`、`active_flight_slot`、运行分区。
+- `GET /api/battery`：电池电压/百分比/低压状态；Service 模式直接读 GPIO2（`VBAT/2`）。
 - `GET/POST /api/wifi`：3 路 Wi-Fi；密码不回显。
 - `GET/POST /api/config`：PID、trim、最大角度/角速率/推力、X/Plus、Web 密码。
 - `POST /api/ota`：`application/octet-stream` 原始应用镜像。
@@ -114,6 +115,16 @@ Service 模式下：
 - `POST /api/boot`：手动选择 `ota_0`/`ota_1`（恢复用）。
 
 所有接口需要 Basic Auth；未认证返回 401。配置越界（如 `max_angle=46`）返回 400 且不写入。
+
+电池读数示例：
+
+```json
+{"valid":true,"voltage_v":2.56,"voltage_mv":2560,"percent":0,"low":true,"critical":true}
+```
+
+- 曲线：1S LiPo 3.00 V=0%，3.20 V 以下 `low`，3.00 V 以下 `critical`，4.10 V 以上显示 90%。
+- 正常模式启动日志也会打印一次 `PM: Battery x.xx V (yy%)`。
+- 如果只接 USB、不接电池，可能读到约 2.5 V（USB 5 V 经分压），不要当真实电量；用万用表测电池连接器确认。
 
 ### 配置应用方式
 
@@ -162,7 +173,7 @@ OTA_UPDATE: OTA image confirmed on ota_1
 | 3 | 正常 APSTA，STA 连接，D9 状态 | PARTIAL | STA IP 日志通过；D9 视觉状态未逐项记录 |
 | 4 | STA 断开自动重连/切换 | PARTIAL | 保存 Wi-Fi 后自动重连；不存在的高优先网络被跳过并连接 `@YJ`；两个真实 2.4 GHz 网络间切换仍待额外 SSID |
 | 5 | SW1 3 s 进入 Service，飞行中忽略 | PASS（人工） | Task 4 人工确认；命令入口台架通过 |
-| 6 | Service APSTA、Web、Wi-Fi/配置保存 | PASS | 本指南第 4 节；安全 API 22/22，含 Wi-Fi 保存 24/24 |
+| 6 | Service APSTA、Web、Wi-Fi/配置保存 | PASS | 本指南第 4 节；安全 API 27/27，含 Wi-Fi 保存 29/29 |
 | 7 | Web 认证错误密码 401 | PASS | `test_web_api.py` |
 | 8 | OTA A/B 双向、`active_flight_slot` 正确 | PASS | `ota_0 ↔ ota_1`，硬复位保持新槽 |
 | 9 | 损坏镜像拒绝，当前槽不变 | PASS | 非镜像与末字节翻转镜像均 400 |
@@ -172,24 +183,25 @@ OTA_UPDATE: OTA image confirmed on ota_1
 | 13 | 低电压警告/拒绝 | NOT TESTED | 需可调电源 |
 | 14 | 双槽损坏 USB 救砖 | PASS | `flash_bootstrap.sh --erase --yes` 全片擦除 + 重新烧录成功；`image_info` checksum/hash valid；Wi-Fi 用 `wifi_cfg` 镜像恢复 |
 | 15 | 全部 Wi-Fi 禁用 → OFF | PARTIAL | 主机测试覆盖 `wifiProfileSort=0`；实机保存全部禁用后串口捕获不完整，随后用 `wifi_cfg` 镜像恢复，未单独确认 D9 灭 |
+| 16 | 电池接口/低压状态 | PASS | `/api/battery` 与 `status.battery` 一致；实测 2.51–2.56 V、0%、critical。该读数低于 3.0 V，禁止飞行，需检查电池是否接入/过放 |
 
 USB bootstrap 实测：`./tools/ota/flash_bootstrap.sh -p /dev/ttyUSB0` 成功，`image_info` 校验通过，配置和 Wi-Fi 保留。全片擦除后用 `/tmp/opencode/wifi_cfg.bin`（`wifi_cfg` 分区镜像）恢复 `@YJ`。
 
 已完成的自动化测试：
 
 ```bash
-bash tools/test/run_host_tests.sh          # 4 个主机测试套件
-python3 tools/test/test_web_api.py --host <IP>              # 22/22
-python3 tools/test/test_web_api.py --host <IP> --wifi-save  # +2
+bash tools/test/run_host_tests.sh          # 5 个主机测试套件
+python3 tools/test/test_web_api.py --host <IP>              # 27/27
+python3 tools/test/test_web_api.py --host <IP> --wifi-save  # 29/29
 python3 tools/test/test_web_api.py --host <IP> --negative-ota --image dist/ESPDrone.bin
 ```
 
 资源门禁：
 
-- 正常飞行模式 Free heap：**36,108 B**
-- Service 模式 `Free heap after HTTP start`：**44,904 B**
-- App 镜像：**1,006,560 B**（AB 槽余量约 49%）
-- 静态 DIRAM 剩余：**520 B**（比审查前 224 B 改善；仍偏紧，后续不要新增大块静态缓冲）
+- 正常飞行模式 Free heap：**36,364 B**
+- Service 模式 `Free heap after HTTP start`：**45,364 B**
+- App 镜像：**1,008,192 B**（AB 槽余量约 49%）
+- 静态 DIRAM 剩余：**512 B**（比审查前 224 B 改善；仍偏紧，后续不要新增大块静态缓冲）
 
 ---
 
@@ -199,5 +211,5 @@ python3 tools/test/test_web_api.py --host <IP> --negative-ota --image dist/ESPDr
 - 未做带桨飞行、低电压、真实断电中断 OTA、启动即崩溃回滚测试。
 - 全片擦除救砖脚本未在本机执行（破坏性，需人工确认）。
 - 被拒绝的 OTA 可能擦除备用槽的一部分；拒绝后建议做一次成功 OTA 恢复。
-- 静态 DIRAM 余量仅 520 B；Task 7 之后不要新增静态大缓冲。
+- 静态 DIRAM 余量仅 512 B；Task 7 之后不要新增静态大缓冲。
 - 分支 `feature/ota-service` 尚未推送/合并。

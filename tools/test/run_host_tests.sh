@@ -37,3 +37,11 @@ cc -std=c11 -Wall -Wextra -Werror \
    -lm -o "$OUT_DIR/test_config_validate"
 "$OUT_DIR/test_config_validate"
 echo "config_validate host test: PASS"
+
+cc -std=c11 -Wall -Wextra -Werror \
+   -I "$ROOT/components/service_mode/include" \
+   "$ROOT/tools/test/test_battery_model.c" \
+   "$ROOT/components/service_mode/battery_model.c" \
+   -lm -o "$OUT_DIR/test_battery_model"
+"$OUT_DIR/test_battery_model"
+echo "battery_model host test: PASS"

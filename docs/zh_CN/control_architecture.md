@@ -515,11 +515,11 @@ if (thrustLocked || (rawThrust < MIN_THRUST)) {
 | ESP-IDF | v5.5.6 |
 | Target | `esp32s2` |
 | 板型 | `CONFIG_TARGET_ESP32_S2_DRONE_V1_2=y` |
-| 固件大小 | 1,006,560 B（约 982 KB） |
+| 固件大小 | 1,008,192 B（约 982 KB） |
 | 应用分区 | AB-only，每槽 1.875 MiB，剩余约 49% |
 | Flash 配置 | 4 MB，自定义 AB 分区表 |
-| DIRAM | 171,512 / 172,032 B（剩余 520 B） |
-| 正常模式 Free heap | 约 36,108 B |
+| DIRAM | 171,520 / 172,032 B（剩余 512 B） |
+| 正常模式 Free heap | 约 36,364 B |
 | Service 模式 Free heap | 约 44,804 B（HTTPD 16 KB 栈） |
 | PWM | 15 kHz，8 位 |
 | 电机引脚 | M1=GPIO5，M2=GPIO6，M3=GPIO3，M4=GPIO4 |

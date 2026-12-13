@@ -14,6 +14,7 @@
 #include "freertos/task.h"
 #include "mbedtls/base64.h"
 
+#include "battery_status.h"
 #include "config_store.h"
 #include "ota_update.h"
 #include "wifi_manager.h"
@@ -130,6 +131,31 @@ static const char *wifiStateName(wifi_state_t state)
     }
 }
 
+static cJSON *batteryJson(void)
+{
+    battery_status_t battery;
+    const bool valid = batteryStatusRead(&battery);
+
+    cJSON *root = cJSON_CreateObject();
+    cJSON_AddBoolToObject(root, "valid", valid);
+    if (valid) {
+        cJSON_AddNumberToObject(root, "voltage_v", battery.voltage);
+        cJSON_AddNumberToObject(root, "voltage_mv", battery.millivolts);
+        cJSON_AddNumberToObject(root, "percent", battery.percent);
+        cJSON_AddBoolToObject(root, "low", battery.low);
+        cJSON_AddBoolToObject(root, "critical", battery.critical);
+    }
+    return root;
+}
+
+static esp_err_t batteryHandler(httpd_req_t *req)
+{
+    if (requireAuth(req) != ESP_OK) {
+        return ESP_FAIL;
+    }
+    return sendJson(req, batteryJson());
+}
+
 static esp_err_t statusHandler(httpd_req_t *req)
 {
     if (requireAuth(req) != ESP_OK) {
@@ -140,6 +166,7 @@ static esp_err_t statusHandler(httpd_req_t *req)
     cJSON_AddStringToObject(root, "version", esp_app_get_description()->version);
     cJSON_AddNumberToObject(root, "free_heap", esp_get_free_heap_size());
     cJSON_AddStringToObject(root, "wifi_state", wifiStateName(wifiManagerGetState()));
+    cJSON_AddItemToObject(root, "battery", batteryJson());
     cJSON_AddNumberToObject(root, "active_flight_slot", configStoreGetActiveSlot());
 
     const esp_partition_t *running = esp_ota_get_running_partition();
@@ -556,7 +583,7 @@ esp_err_t serviceHttpStart(void)
     config.stack_size = 16384;
     config.lru_purge_enable = true;
     config.max_open_sockets = 4;
-    config.max_uri_handlers = 10;
+    config.max_uri_handlers = 12;
 
     httpd_handle_t server = NULL;
     err = httpd_start(&server, &config);
@@ -572,6 +599,7 @@ esp_err_t serviceHttpStart(void)
     } routes[] = {
         {"/", HTTP_GET, rootHandler},
         {"/api/status", HTTP_GET, statusHandler},
+        {"/api/battery", HTTP_GET, batteryHandler},
         {"/api/wifi", HTTP_GET, wifiHandler},
         {"/api/wifi", HTTP_POST, wifiHandler},
         {"/api/config", HTTP_GET, configHandler},

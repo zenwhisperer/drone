@@ -23,6 +23,10 @@ pre{background:#f4f4f4;padding:.6rem;overflow:auto}
 <pre id="status">Loading...</pre>
 <button onclick="loadStatus()">Reload status</button>
 
+<h2>Battery</h2>
+<pre id="battery">Loading...</pre>
+<button onclick="loadBattery()">Reload battery</button>
+
 <h2>Wi-Fi profiles (2.4 GHz, priority 0 = first)</h2>
 <table>
 <thead><tr><th>#</th><th>SSID</th><th>Password</th><th>Priority</th><th>Enabled</th></tr></thead>
@@ -71,6 +75,15 @@ async function postJson(url, obj){
 async function loadStatus(){
   try { document.getElementById("status").textContent = JSON.stringify(await getJson("/api/status"), null, 2); }
   catch(e){ document.getElementById("status").textContent = "Error: "+e.message; }
+}
+async function loadBattery(){
+  try {
+    const b = await getJson("/api/battery");
+    document.getElementById("battery").textContent = b.valid
+      ? `${b.voltage_v.toFixed(2)} V  ${b.percent}%` +
+        (b.low ? "  LOW" : "") + (b.critical ? "  CRITICAL" : "")
+      : "Battery reading unavailable";
+  } catch(e){ document.getElementById("battery").textContent = "Error: "+e.message; }
 }
 function addWifiRow(i, p){
   const tr = document.createElement("tr");
@@ -171,7 +184,7 @@ async function reboot(){
   try { await postJson("/api/reboot", {}); alert("Rebooting"); }
   catch(e){ alert("Reboot failed: "+e.message); }
 }
-loadStatus(); loadWifi(); loadConfig();
+loadStatus(); loadBattery(); loadWifi(); loadConfig();
 </script>
 </body>
 </html>

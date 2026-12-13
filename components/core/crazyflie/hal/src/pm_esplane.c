@@ -315,6 +315,7 @@ void pmTask(void *param)
 {
   PMStates pmStateOld = battery;
   uint32_t tickCount = 0;
+  bool batteryLogged = false;
 
 #ifdef configUSE_APPLICATION_TASK_TAG
 	#if configUSE_APPLICATION_TASK_TAG == 1
@@ -335,6 +336,10 @@ void pmTask(void *param)
   extBatteryCurrent = pmMeasureExtBatteryCurrent();
   pmSetBatteryVoltage(extBatteryVoltage);
   batteryLevel = pmBatteryChargeFromVoltage(pmGetBatteryVoltage()) * 10;
+  if (!batteryLogged) {
+    DEBUG_PRINTI("Battery %.2f V (%u%%)", pmGetBatteryVoltage(), batteryLevel);
+    batteryLogged = true;
+  }
 #ifdef DEBUG_EP2
   DEBUG_PRINTD("batteryLevel=%u extBatteryVoltageMV=%u \n", batteryLevel, extBatteryVoltageMV);
 #endif
