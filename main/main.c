@@ -31,6 +31,7 @@
 #include "platform.h"
 #include "system.h"
 #include "service_mode.h"
+#include "ota_update.h"
 #define DEBUG_MODULE "APP_MAIN"
 #include "debug_cf.h"
 
@@ -65,4 +66,8 @@ void app_main()
     /*launch the system task */
     systemLaunch();
 
+    /* Mark a freshly OTA'd image valid only after self-test has passed.
+     * If self-test fails, the bootloader will roll back on the next reset. */
+    systemWaitStart();
+    otaUpdateConfirmBoot();
 }

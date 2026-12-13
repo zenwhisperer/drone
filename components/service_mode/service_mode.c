@@ -10,6 +10,7 @@
 #include "sdkconfig.h"
 
 #include "motors.h"
+#include "param.h"
 #include "system.h"
 #include "service_http.h"
 #include "service_wifi.h"
@@ -20,6 +21,13 @@
 #define SERVICE_POLL_MS 100U
 
 static const char *TAG = "SERVICE";
+
+/* Written by the CRTP param "system.service" (1 = request service mode). */
+static volatile uint8_t s_serviceRequest;
+
+PARAM_GROUP_START(system)
+PARAM_ADD(PARAM_UINT8, service, &s_serviceRequest)
+PARAM_GROUP_STOP(system)
 
 static bool serviceButtonPressed(void)
 {
@@ -34,6 +42,17 @@ static void serviceEntryTask(void *arg)
 
     for (;;) {
         vTaskDelay(pdMS_TO_TICKS(SERVICE_POLL_MS));
+
+        if (s_serviceRequest != 0) {
+            s_serviceRequest = 0;
+            if (!systemIsArmed() && motorsAreIdle()) {
+                ESP_LOGI(TAG, "service command received");
+                serviceModeRequest();
+                esp_restart();
+            } else {
+                ESP_LOGW(TAG, "service command ignored (armed or motors active)");
+            }
+        }
 
         if (serviceButtonPressed()) {
             if (held_ms == 0) {

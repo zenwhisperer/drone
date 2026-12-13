@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ESP-Drone Service</title>
+<style>
+body{font-family:system-ui,sans-serif;margin:1rem;max-width:900px}
+h1{font-size:1.4rem} h2{font-size:1.1rem;margin-top:1.5rem}
+table{border-collapse:collapse;width:100%} td,th{border:1px solid #bbb;padding:.35rem;text-align:left}
+input[type=text],input[type=number],input[type=password]{width:100%;box-sizing:border-box}
+button{margin:.3rem .4rem .3rem 0;padding:.35rem .7rem}
+pre{background:#f4f4f4;padding:.6rem;overflow:auto}
+.row{display:grid;grid-template-columns:1fr 1fr 1fr;gap:.4rem}
+.small{font-size:.85rem;color:#555}
+</style>
+</head>
+<body>
+<h1>ESP-Drone Service Mode</h1>
+<p class="small">AB-only OTA / Wi-Fi / flight configuration. Default login: admin / espdrone.</p>
+
+<h2>Status</h2>
+<pre id="status">Loading...</pre>
+<button onclick="loadStatus()">Reload status</button>
+
+<h2>Wi-Fi profiles (2.4 GHz, priority 0 = first)</h2>
+<table>
+<thead><tr><th>#</th><th>SSID</th><th>Password</th><th>Priority</th><th>Enabled</th></tr></thead>
+<tbody id="wifiRows"></tbody>
+</table>
+<p class="small">Leave password blank to keep the existing password for the same SSID.</p>
+<button onclick="loadWifi()">Reload</button>
+<button onclick="saveWifi()">Save Wi-Fi</button>
+
+<h2>Flight configuration</h2>
+<div id="configFields"></div>
+<button onclick="loadConfig()">Reload</button>
+<button onclick="saveConfig()">Save config</button>
+
+<h2>Firmware OTA</h2>
+<input type="file" id="fw" accept=".bin">
+<button onclick="uploadFirmware()">Upload</button>
+<div id="otaStatus"></div>
+<p class="small">Upload the app-only ESPDrone.bin. Do not power off during upload.</p>
+
+<h2>System</h2>
+<button onclick="reboot()">Reboot to flight</button>
+
+<script>
+const cfgKeys = [
+  ["att_kp","Attitude Kp",3],["att_ki","Attitude Ki",3],["att_kd","Attitude Kd",3],
+  ["rate_kp","Rate Kp",3],["rate_ki","Rate Ki",3],["rate_kd","Rate Kd",3],
+  ["trim_roll","Trim roll",1],["trim_pitch","Trim pitch",1],
+  ["max_angle","Max angle",1],["max_yaw_rate","Max yaw rate",1],
+  ["max_thrust","Max thrust",1],["min_thrust","Min thrust",1],
+  ["x_mode","X mode (0/1)",1],["auth_password","Web/OTA password",0]
+];
+let cfg = {};
+
+async function getJson(url){
+  const r = await fetch(url, {credentials:"same-origin"});
+  if(!r.ok) throw new Error(url+" HTTP "+r.status);
+  return r.json();
+}
+async function postJson(url, obj){
+  const r = await fetch(url, {method:"POST",credentials:"same-origin",
+    headers:{"Content-Type":"application/json"}, body:JSON.stringify(obj)});
+  if(!r.ok) throw new Error(url+" HTTP "+r.status);
+  return r.json();
+}
+async function loadStatus(){
+  try { document.getElementById("status").textContent = JSON.stringify(await getJson("/api/status"), null, 2); }
+  catch(e){ document.getElementById("status").textContent = "Error: "+e.message; }
+}
+function addWifiRow(i, p){
+  const tr = document.createElement("tr");
+  tr.innerHTML = `<td>${i+1}</td>
+    <td><input type="text" id="ssid${i}" maxlength="32" value="${p&&p.ssid?p.ssid:""}"></td>
+    <td><input type="password" id="pass${i}" maxlength="64" placeholder="keep existing"></td>
+    <td><input type="number" id="pri${i}" min="0" max="255" value="${p&&p.priority!==undefined?p.priority:i}"></td>
+    <td><input type="checkbox" id="en${i}" ${p&&p.enabled?"checked":""}></td>`;
+  document.getElementById("wifiRows").appendChild(tr);
+}
+async function loadWifi(){
+  const rows = document.getElementById("wifiRows"); rows.innerHTML="";
+  try {
+    const data = await getJson("/api/wifi");
+    for(let i=0;i<3;i++) addWifiRow(i, data.profiles && data.profiles[i]);
+  } catch(e){ alert("Wi-Fi load failed: "+e.message); }
+}
+async function saveWifi(){
+  const profiles=[];
+  for(let i=0;i<3;i++){
+    const ssid=document.getElementById("ssid"+i).value.trim();
+    const password=document.getElementById("pass"+i).value;
+    profiles.push({ssid:ssid,password:password,
+      priority:parseInt(document.getElementById("pri"+i).value||i,10),
+      enabled:document.getElementById("en"+i).checked});
+  }
+  try { await postJson("/api/wifi", {profiles}); alert("Wi-Fi saved"); loadStatus(); }
+  catch(e){ alert("Wi-Fi save failed: "+e.message); }
+}
+function renderConfig(){
+  const box=document.getElementById("configFields"); box.innerHTML="";
+  for(const [key,label,count] of cfgKeys){
+    const row=document.createElement("div"); row.className="row";
+    const lab=document.createElement("div"); lab.textContent=label; row.appendChild(lab);
+    if(count===0){
+      const inp=document.createElement("input"); inp.type="password"; inp.id="cfg_"+key;
+      inp.value=cfg[key]||""; row.appendChild(inp); row.appendChild(document.createElement("div"));
+    } else if(count===1){
+      const inp=document.createElement("input"); inp.type="number"; inp.step="any"; inp.id="cfg_"+key;
+      inp.value=cfg[key]!==undefined?cfg[key]:""; row.appendChild(inp); row.appendChild(document.createElement("div"));
+    } else {
+      for(let i=0;i<count;i++){
+        const inp=document.createElement("input"); inp.type="number"; inp.step="any";
+        inp.id="cfg_"+key+"_"+i;
+        inp.value=cfg[key]&&cfg[key][i]!==undefined?cfg[key][i]:"";
+        row.appendChild(inp);
+      }
+    }
+    box.appendChild(row);
+  }
+}
+async function loadConfig(){
+  try { cfg=await getJson("/api/config"); renderConfig(); }
+  catch(e){ alert("Config load failed: "+e.message); }
+}
+async function saveConfig(){
+  const out={};
+  for(const [key,label,count] of cfgKeys){
+    if(count===0) out[key]=document.getElementById("cfg_"+key).value;
+    else if(count===1) out[key]=parseFloat(document.getElementById("cfg_"+key).value);
+    else {
+      out[key]=[];
+      for(let i=0;i<count;i++) out[key].push(parseFloat(document.getElementById("cfg_"+key+"_"+i).value));
+    }
+  }
+  try { await postJson("/api/config", out); alert("Config saved"); loadConfig(); }
+  catch(e){ alert("Config save failed: "+e.message); }
+}
+function uploadFirmware(){
+  const f=document.getElementById("fw").files[0];
+  if(!f){ alert("Choose a .bin file first"); return; }
+  const out=document.getElementById("otaStatus");
+  const xhr=new XMLHttpRequest();
+  xhr.open("POST","/api/ota");
+  xhr.setRequestHeader("Content-Type","application/octet-stream");
+  xhr.upload.onprogress=(ev)=>{ if(ev.lengthComputable) out.textContent="Uploading "+Math.round(ev.loaded*100/ev.total)+"%"; };
+  xhr.onload=()=>{ out.textContent=xhr.responseText; if(xhr.status===200) alert("OTA written; device will reboot"); };
+  xhr.onerror=()=>{ out.textContent="Upload failed"; };
+  xhr.send(f);
+}
+async function reboot(){
+  if(!confirm("Reboot the drone into flight firmware?")) return;
+  try { await postJson("/api/reboot", {}); alert("Rebooting"); }
+  catch(e){ alert("Reboot failed: "+e.message); }
+}
+loadStatus(); loadWifi(); loadConfig();
+</script>
+</body>
+</html>

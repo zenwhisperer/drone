@@ -4,7 +4,7 @@
 
 **Goal:** Build AB-only Wi-Fi OTA, a Service mode with a browser configuration/OTA backend, 3-profile APSTA Wi-Fi auto-connect with LED status, and a real throttle-based arm/disarm path on the ESP32-S2 drone.
 
-**Architecture:** The flight firmware grows a `service_mode` component that runs only after a one-shot NVS flag reboot (entered by long-press SW1 while disarmed), with no flight tasks. Normal mode runs APSTA: existing SoftAP for the Android app plus a new STA manager for 3 saved LAN profiles. OTA uses ESP-IDF A/B OTA slots; the flight app marks new images valid after self-test and rolls back on failure.
+**Architecture:** The flight firmware grows a `service_mode` component that runs only after a one-shot NVS flag reboot (entered by long-press SW1 or a `system.service=1` CRTP write while disarmed), with no flight tasks. Normal mode runs APSTA: existing SoftAP for the Android app plus a new STA manager for 3 saved LAN profiles. OTA uses ESP-IDF A/B OTA slots; the flight app marks new images valid after self-test and rolls back on failure. Service HTTP listens on both SoftAP and STA IPs; its 16 KB task stack is heap-allocated and only exists in Service mode.
 
 **Tech Stack:** ESP-IDF 5.5.6, C, FreeRTOS, `esp_http_server`, `esp_wifi`, `esp_ota_ops`, NVS, Python 3 test scripts, WSL + `/dev/ttyUSB0`.
 
@@ -309,8 +309,9 @@ If NVS isn't host-testable, write a Python serial integration test `tools/test/t
 
 - [ ] **Step 2: Implement flag + main branch**
 
-- `app_main`: `nvs_flash_init`; if `serviceModeRequested()`, clear flag and `serviceModeStart()`; else existing `platformInit()/systemLaunch()`.
-- SW1 long-press check in the existing worker/system loop; gate on `!systemIsArmed()`, throttle 0 for 2 s, motors idle; set flag; `esp_restart()`.
+- `app_main`: `nvs_flash_init`; if `serviceModeRequested()`, consume flag and `serviceModeStart()`; else existing `platformInit()/systemLaunch()`.
+- SW1 long-press check in a dedicated `SERVICE_ENTRY` task; gate on `!systemIsArmed()` and `motorsAreIdle()`; set flag; `esp_restart()`. Throttle-zero is implied by the arm state machine's 1 s zero-throttle disarm; no separate 2 s timer.
+- Task 5 adds the equivalent CRTP `system.service=1` command path through the same task.
 
 - [ ] **Step 3: Implement service Wi-Fi + HTTP skeleton**
 
@@ -318,7 +319,7 @@ If NVS isn't host-testable, write a Python serial integration test `tools/test/t
 
 - [ ] **Step 4: Build/flash/test**
 
-Expected serial: `SERVICE MODE`, IP or SoftAP; `curl http://192.168.4.1/` (or STA IP) returns 200; power cycle returns flight. Check Service-mode `Free heap` after HTTP start; if <20 KB, STOP and report before Task 5.
+Expected serial: `SERVICE MODE`, IP or SoftAP; `curl http://192.168.43.42/` (or STA IP) returns 200; power cycle returns flight. Check Service-mode `Free heap` after HTTP start; if <20 KB, STOP and report before Task 5.
 
 - [ ] **Step 5: Commit**
 
@@ -331,22 +332,23 @@ git commit -m "feat: add one-shot service mode and wifi/http skeleton"
 
 ## Task 5: Web Backend, Config Store, OTA
 
-**Files:**
+**Files (actual):**
 - Create: `components/service_mode/include/config_store.h`
 - Create: `components/service_mode/config_store.c`
-- Create: `components/service_mode/web_server.c`
-- Create: `components/service_mode/web_assets.h`
-- Create: `components/service_mode/ota_update.c`
-- Modify: `components/service_mode/service_mode.c`
+- Create: `components/service_mode/service_http.c` / `service_http.h`
+- Create: `components/service_mode/index.html` (embedded with `EMBED_FILES`)
+- Create: `components/service_mode/ota_update.c` / `include/ota_update.h`
+- Modify: `components/service_mode/service_mode.c` (`system.service` param entry)
+- Create: `tools/service_enter.py`
 - Test: `tools/test/test_web_api.py`
 
 **Interfaces:**
-- `config_store_load/save` for Wi-Fi profiles, PID/trim/flight modes, auth password.
+- `configStoreInit/Defaults/Load/Save/GetActiveSlot/SetActiveSlot`.
 - HTTP endpoints from spec §8.2.
-- `ota_update_start(total_size, partition)` / `ota_update_write(data, len)` / `ota_update_finish()`.
+- `otaUpdateBegin(total_size)` / `otaUpdateWrite(data, len)` / `otaUpdateEnd()` / `otaUpdateAbort()` / `otaUpdateConfirmBoot()`.
 - Target slot selection from `active_flight_slot` or `esp_ota_get_next_update_partition(NULL)`.
 
-- [ ] **Step 1: Write the API test script**
+- [x] **Step 1: Write the API test script**
 
 `tools/test/test_web_api.py` using `requests`:
 - GET `/api/status` with wrong password → 401;
@@ -355,26 +357,30 @@ git commit -m "feat: add one-shot service mode and wifi/http skeleton"
 - POST 4 Wi-Fi profiles → 400 or clamp to 3;
 - POST `/api/ota` with a small non-image file → 400 and no boot change.
 
-- [ ] **Step 2: Run it to verify it fails**
+- [x] **Step 2: Run it to verify it fails**
 
-Expected: connection refused/404.
+Expected: connection refused/404. (API tests were added after the server skeleton existed; negative cases were still verified against the final server.)
 
-- [ ] **Step 3: Implement config store + web endpoints + embedded HTML**
+- [x] **Step 3: Implement config store + web endpoints + embedded HTML**
 
 - Config store in `wifi_cfg` NVS; JSON serialization; validate lengths; no password echo.
 - Basic Auth middleware; 401 with `WWW-Authenticate`.
-- `POST /api/ota` raw binary; check image contract; `esp_ota_begin/write/end`; set boot; clear flag; reboot.
+- `POST /api/ota` raw binary; check image contract; `esp_ota_begin/write/end`; set boot; reboot.
 - Embed a single-page HTML with fetch calls; no external CDN.
+- **Ruling:** HTTPD stack is 16 KB (heap). 6 KB and 10 KB both crashed in cJSON float printing (`sprintf/_dtoa_r`) with a PMS/thread-TLS corruption; 16 KB passed repeated `/api/config` requests.
+- **Ruling:** `otaUpdateConfirmBoot()` is called from `main` after `systemWaitStart()` (self-test passed), and writes `active_flight_slot` + marks the image valid. This was originally planned for Task 6 but belonged with OTA to avoid a rollback loop.
+- **Ruling:** add writable CRTP param `system.service`; the entry task accepts it only when disarmed and motors idle. SW1 remains the fallback.
+- **Ruling:** `drone_config_t` moved from static `.bss` to heap to keep static DIRAM margin (96 B → 232 B).
 
-- [ ] **Step 4: Build/flash and run API tests**
+- [x] **Step 4: Build/flash and run API tests**
 
-Run `python tools/test/test_web_api.py --host <ip> --password espdrone`. Expected: all tests pass.
+Run `python tools/test/test_web_api.py --host <ip> --password espdrone`. Result: 16/16 safe tests PASS; with `--negative-ota --image`, 21/21 PASS. Service free heap after HTTP start: 44,784 B. Normal-mode free heap: 36,400 B.
 
-- [ ] **Step 5: OTA A/B test**
+- [x] **Step 5: OTA A/B test**
 
-Upload the current `ESPDrone.bin` to the inactive slot; reboot; verify `active_flight_slot` toggles; repeat back. Upload a corrupted image; verify rejection. Power-loss test.
+Uploaded the current `ESPDrone.bin` to the inactive slot; verified `ota_0 ↔ ota_1` both directions; `active_flight_slot` toggled 0/1; hard reset kept the new slot. Uploaded a non-image and a 1 MB image with the last digest byte flipped; both returned 400 and the running partition stayed unchanged. Then restored the inactive slot with a successful OTA. Full power-loss test remains a Task 7 item.
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```bash
 git add components/service_mode tools/test/test_web_api.py
@@ -389,12 +395,12 @@ git commit -m "feat: add service web backend, config store and OTA"
 - Modify: `components/core/crazyflie/modules/src/attitude_pid_controller.c`
 - Modify: `components/core/crazyflie/modules/src/controller_pid.c` (if needed)
 - Modify: `components/core/crazyflie/modules/src/crtp_commander_rpyt.c`
-- Modify: `components/core/crazyflie/modules/src/system.c` (mark valid/active slot)
+- Modify: `components/core/crazyflie/modules/src/system.c` (config load hook only; OTA confirm already done)
 - Modify: `components/core/crazyflie/modules/src/stabilizer.c` (config load order)
 
 **Interfaces:**
-- Consumes: `config_store_load()`; PID objects; setpoint clamps.
-- Produces: runtime PID/trim/flight-mode values from NVS applied at boot; `esp_ota_mark_app_valid_cancel_rollback()` + `active_flight_slot` write.
+- Consumes: `configStoreLoad()`; PID objects; setpoint clamps.
+- Produces: runtime PID/trim/flight-mode values from NVS applied at boot. OTA valid marker + `active_flight_slot` are already implemented in Task 5 (`otaUpdateConfirmBoot()` after self-test).
 
 - [ ] **Step 1: Write a host test for config clamp/validation**
 
@@ -403,7 +409,8 @@ Test min/max angle, thrust, PID limits; reject NaN/out-of-range. `tools/test/tes
 - [ ] **Step 2: Implement config load/apply**
 
 - After `controllerInit`, apply PID kp/ki/kd overrides; after estimator init, apply trim; in `crtp_commander_rpyt`, clamp setpoints to configured max angle/rate/thrust.
-- On successful self-test: mark OTA valid and write active slot; on critical sensor failure: invalidate/reboot.
+- Use a heap-allocated or existing config object; static DIRAM free is only 232 B. Do not add a large static `drone_config_t`.
+- OTA valid marker/active slot: already done in Task 5. On critical sensor failure, existing self-test failure stops start; explicit `esp_ota_mark_app_invalid_rollback_and_reboot()` can be added in Task 6.
 
 - [ ] **Step 3: Build/flash/bench test**
 

@@ -72,7 +72,7 @@ app_main()
   │            ├─ 不启动电机/传感器/飞控任务
   │            ├─ Wi-Fi APSTA：3 路 STA 自动连接 + SoftAP 回退
   │            ├─ HTTP Web 后台 + OTA
-  │            └─ 上传/配置完成 → 清标志 → 重启
+  │            └─ 上传/配置完成 → 重启（标志已在启动时消费）
   │
   └─ 否 → 正常飞行
            ├─ Wi-Fi APSTA：3 路 STA 自动连接 + SoftAP
@@ -82,20 +82,21 @@ app_main()
 
 ### 5.1 进入 Service 模式
 
-- **长按 SW1（GPIO1）3 秒**，且：
-  - `systemIsArmed() == false`；
-  - 目标油门 `control.thrust == 0` 持续 2 秒；
-  - 四个电机实际输出为 0；
-  - 无急停/传感器故障。
+两种入口，均只在**未解锁且电机实际停转**时生效：
+
+- **长按 SW1 3 秒**（硬件实测 SW1 接 GPIO0；固件同时检查 GPIO0/GPIO1 以兼容文档差异）。
+- **CRTP 参数 `system.service=1`**：从 cfclient/脚本/局域网写入；固件每 100 ms 轮询，满足条件后写 NVS 标志并重启。`tools/service_enter.py` 提供 PC 端一行命令入口。
+- 安全门控：`systemIsArmed() == false` 且 `motorsAreIdle()`；解锁状态机本身已保证 1 秒零油门才落锁，所以不再单独做 2 秒油门计时。若收到请求时已解锁或电机未停，参数被丢弃并打印警告。
 - 满足后写 NVS `ota_mode=1`，`esp_restart()`。
 - `app_main` 读取并立即清除标志；一次性，断电不会卡在 Service 模式。
-- 可选：GPIO13 上电低电平检测直接进入 Service 模式（仅在飞行固件正常启动时有效）。
+- SW1 保留为故障备份；命令入口用于 LAN/APP 场景，避免必须按键。
 
 ### 5.2 退出 Service 模式
 
-- 上传成功/保存配置后：清标志，`esp_ota_set_boot_partition(update_slot)`（OTA 时），重启。
-- 页面“重启回飞行”：清标志，重启。
-- 断电：标志已消费，下一次启动回飞行固件；未完成的 OTA 槽不影响当前槽。
+- 标志在进入 Service 模式时已消费，不需要额外清除。
+- 上传成功：`esp_ota_set_boot_partition(update_slot)`，重启进入新槽。
+- 页面“重启回飞行”：`esp_restart()`，进入当前有效槽。
+- 断电：下一次启动直接回飞行固件；未完成的 OTA 槽不影响当前槽。
 - 无 factory：固件损坏时 USB 救砖。
 
 ## 6. 正式解锁逻辑
@@ -155,10 +156,12 @@ typedef struct {
 
 ### 7.3 Service 模式 Wi-Fi
 
-- 启动 APSTA：SoftAP `ESP-DRONE-OTA-XXXX`（密码 `12345678`）+ STA 自动连接。
-- STA 掉线：SoftAP 保持可用，HTTP 页面 `192.168.4.1` 仍可访问；后台自动重连。
-- 无配置/失败：通过 SoftAP `/wifi` 页面配置 3 路 STA。
-- STA 成功：串口打印 IP；mDNS `esp-drone-ota.local`（可选）。
+- 启动 APSTA：SoftAP `ESP-DRONE-OTA_XXXXXX`（密码 `12345678`）+ STA 自动连接。
+- STA 掉线：SoftAP 保持可用，HTTP 页面 `192.168.43.42` 仍可访问；后台自动重连。该地址沿用安卓 APP 硬编码的 `192.168.43.42`，不要改成 192.168.4.1。
+- **STA 已连接时，HTTP 同时监听在 STA IP 上**（例如 `10.40.1.171:80`），PC/局域网可直接 OTA，不必切换 Wi-Fi。
+- 无配置/失败：通过 SoftAP 根页面 `http://192.168.43.42/` 的 Wi-Fi 表单配置 3 路 STA。
+- STA 成功：串口打印 `WIFI_MGR: STA IP: x.x.x.x`；Web 页面和 `/api/status` 也可查看状态。
+- Wi-Fi 配置也可直接写入 `wifi_cfg` NVS（开发/批量烧录用）；网页保存时会保留同 SSID 的旧密码。
 
 ## 8. Web 后台（Service 模式）
 
@@ -166,7 +169,8 @@ typedef struct {
 
 - 仅在 Service 模式运行；正常飞行模式不启动 HTTP 服务器。
 - Service 模式不初始化飞控任务，HTTP/Wi-Fi 可用堆更宽裕。
-- Web 资源以 C 数组嵌入固件（HTML/CSS/JS），不依赖 SPIFFS；`storage` 预留。
+- 单页 HTML/CSS/JS 用 ESP-IDF `EMBED_FILES` 嵌入固件，不依赖 SPIFFS；`storage` 预留。
+- HTTPD 任务栈设为 **16 KB**：cJSON 打印浮点会走 newlib `sprintf/_dtoa_r`，6/10 KB 实测会栈溢出并损坏线程 TLS；Service 模式空闲堆约 44 KB，16 KB 可接受。
 
 ### 8.2 页面/接口
 
@@ -177,14 +181,15 @@ typedef struct {
   - PID/trim/飞行模式配置；
   - OTA 上传；
   - “重启回飞行”。
-- `GET /api/status`：JSON 状态。
-- `GET/POST /api/wifi`：读取/保存 3 路 Wi-Fi（优先级、启用、SSID/密码）。密码写入后不回显。
-- `GET/POST /api/config`：精选配置。
+- `GET /api/status`：JSON 状态，包含 `version`、`free_heap`、`wifi_state`、`slot`（运行槽 0/1）、`active_flight_slot`（自检后写入的已确认槽）、`running_partition`。
+- `GET/POST /api/wifi`：读取/保存 3 路 Wi-Fi（优先级、启用、SSID/密码）。密码写入后不回显；密码留空表示保留同 SSID 旧密码。
+- `GET/POST /api/config`：精选配置（PID/trim/飞行模式/认证密码）。
 - `POST /api/ota`：原始二进制上传（`application/octet-stream`），写非活动槽。
-- `POST /api/reboot`：清标志并重启。
+- `POST /api/reboot`：重启回飞行。
 - `POST /api/boot`：手动选择 `ota_0/ota_1`（恢复用）。
-- Basic Auth：`admin` / 默认 `espdrone`，首次启动串口打印；`/api/wifi` 可修改密码。所有接口需要认证。
-- 上传/保存时显示进度；OTA 写入期间喂 WDT。
+- Basic Auth：`admin` / 默认 `espdrone`；所有接口需要认证，401 带 `WWW-Authenticate`。
+- 上传进度由浏览器 XHR 显示；OTA 写入期间喂 WDT。
+- 测试脚本：`tools/test/test_web_api.py`（默认安全用例；`--negative-ota` 才执行会擦写备用槽的拒绝测试）。
 
 ### 8.3 精选配置范围
 
@@ -210,18 +215,18 @@ typedef struct {
 
 ## 9. A/B OTA
 
-- 正常/Service 模式都能识别当前槽（`active_flight_slot`）。
-- Service 模式上传目标：当前槽之外的另一个槽；缺失时用 `esp_ota_get_next_update_partition(NULL)` 兜底。
+- 正常/Service 模式都识别当前槽：`slot`（运行槽）和 `active_flight_slot`（自检通过后写入的已确认槽）。
+- Service 模式上传目标：优先取 `active_flight_slot` 的另一个槽；若该槽等于运行槽或标记缺失，用 `esp_ota_get_next_update_partition(NULL)` 兜底。
 - 上传镜像检查：
-  - 首字节 `0xE9`；
-  - `esp_app_desc_t.project_name == "ESPDrone"`；
-  - `version` 包含 `ota`（`PROJECT_VER` 如 `1.1.0-ota`）。
-- `esp_ota_end` 后 `esp_ota_set_boot_partition(update_slot)`；清 `ota_mode`；重启。
+  - 应用描述符 `project_name == "ESPDrone"`；
+  - `version` 包含 `ota`（`PROJECT_VER` 如 `1.1.0-ota`）；
+  - `esp_ota_end` 再做完整镜像校验（magic/checksum/长度）。
+- `esp_ota_end` 后 `esp_ota_set_boot_partition(update_slot)`，重启。
 - 新固件启动后：
-  - 自检成功 → `esp_ota_mark_app_valid_cancel_rollback()` + 写 `active_flight_slot`；
-  - 关键传感器失败 → `esp_ota_mark_app_invalid_rollback_and_reboot()`；
-  - 崩溃/未 mark valid → bootloader 回滚旧槽。
-- 两个槽都无效 → USB 救砖。
+  - 自检成功（`systemWaitStart()` 返回）→ `esp_ota_mark_app_valid_cancel_rollback()` + 写 `active_flight_slot`；
+  - 自检失败/崩溃/未 mark valid → bootloader 在下次复位回滚旧槽。
+- 实测：`ota_0 ↔ ota_1` 双向切换、掉电/硬复位后保持新槽、损坏镜像被拒绝。
+- 已知限制：被拒绝的上传在 `esp_ota_begin` 后可能已擦除非活动槽的部分内容；拒绝后建议再做一次成功 OTA 恢复备用槽。两个槽都无效 → USB 救砖。
 
 ## 10. 正常模式与 Service 模式对比
 
@@ -232,24 +237,21 @@ typedef struct {
 | Wi-Fi | APSTA + 3 路 STA 自动连接 | APSTA + 3 路 STA |
 | HTTP 后台 | 不启动 | 启动 |
 | LED D9 | STA 连接中/已连接 | 同左 + 上传快闪 |
-| OTA 上传 | 不支持（需进 Service） | 支持 |
-| 参数配置 | 不支持（需进 Service） | 支持 |
-| 退出 | 长按 SW1 进 Service | 重启回飞行 |
+| OTA 上传 | 不支持（需进 Service） | 支持（SoftAP 或 STA IP） |
+| 参数配置 | 不支持（需进 Service） | 支持（SoftAP 或 STA IP） |
+| 进入 Service | SW1 3 秒 / `system.service=1` / 复位 | — |
+| 退出 | — | 重启回飞行 |
 
 ## 11. 内存可行性（Go/No-Go）
 
-- 正常模式新增 APSTA + 3 路 STA 管理 + LED 状态；HTTP 不启动。
-- Service 模式新增 HTTP 后台 + Web 资源 + APSTA；不启动飞控任务。
-- 当前 free heap ~48 KB；正常模式 APSTA 可能吃掉一部分 Wi-Fi 缓冲。
-- 第一步只编译不烧录，检查：
-  - `idf.py size` 静态 DIRAM 不能为负，建议 ≥ 2 KB 余量；
-  - 正常模式启动后 free heap ≥ 20 KB；
-  - Service 模式 free heap ≥ 20 KB。
-- 不达标顺序：
-  1. 精简 Web 资源/端点、去掉 mDNS、减少 HTTP socket/栈；
-  2. 正常模式 STA 连接成功时关闭 AP？不可，APP 需要 AP；或只在未解锁时开 STA，armed 时关闭 STA（会牺牲 LAN 状态）；
-  3. 用 PSRAM 放 OTA/Web 缓冲（不用于飞控任务，验证时序）；
-  4. 停下来汇报，确认是否裁剪功能或回到 factory 方案。
+最终 Task 5 固件实测：
+
+- 静态 DIRAM：剩余 **232 B**（`.bss` 71,864 B，`.data` 20,816 B）。低于最初 2 KB 建议，是已知硬化项；Service 的 `drone_config_t` 已改到堆，HTTPD 16 KB 栈也在堆上。
+- 正常飞行模式：Free heap **36,400 B**（APSTA + 3 路配置管理器 + D9 + Service 入口任务），≥20 KB。
+- Service 模式：`Free heap after HTTP start` **44,784 B**（含 HTTPD 16 KB 栈），≥20 KB。
+- App 镜像：**1,002,976 B**；AB 槽 1,875 KiB，余量约 49%。
+- 结论：runtime gate 通过；静态余量紧，Task 6 不得再加大块静态缓冲，配置运行时使用堆或现有全局。
+- 后续若静态余量不足：把 `wifi_manager` 的 301 B profiles 等小静态块移到堆；不要缩减飞控任务栈。
 - PSRAM 当前未启用；不是默认方案。
 
 ## 12. 测试/验收
@@ -268,6 +270,19 @@ typedef struct {
 12. Service 模式 STA 掉线：SoftAP 仍可访问；HTTP 重试。
 13. 低电压：警告/拒绝；USB-only 强制更新。
 14. 双槽损坏：USB 救砖流程。
+
+### 12.1 已执行验证（2026-12-13）
+
+- 主机测试：`arm_state`、`wifi_profile` 全部 PASS。
+- Service 命令入口：PC 发送 `system.service=1`，串口 `service command received` → `SERVICE MODE`。
+- LAN OTA：`10.40.1.171/api/ota` 上传 1,002,976 B，约 8.5 秒；`ota_0 ↔ ota_1` 双向切换。
+- OTA 回滚确认：新槽自检后打印 `active flight slot N` + `OTA image confirmed on ota_N`；硬复位后仍从新槽启动。
+- 损坏镜像：非镜像/末字节翻转镜像均返回 400，运行槽不变；随后成功 OTA 恢复备用槽。
+- Web API：`tools/test/test_web_api.py` 安全用例 16/16 PASS；`--negative-ota --image` 21/21 PASS。
+- Web 根页面、Basic Auth 401、错误密码 401、malformed JSON 400、4 路 Wi-Fi 400。
+- 配置 POST 往返一致；Wi-Fi POST 短暂断开 STA 后 18 秒内自动重连。
+- `POST /api/boot {"slot":1}` 切换并重启成功。
+- 未做：真实断电中断 OTA、启动即崩溃镜像回滚、双槽损坏 USB 救砖（Task 7）。
 
 ## 13. 风险/待确认
 
