@@ -17,6 +17,7 @@
 
 #include "queuemonitor.h"
 #include "wifi_esp32.h"
+#include "wifi_manager.h"
 #include "stm32_legacy.h"
 #define DEBUG_MODULE  "WIFI_UDP"
 #include "debug_cf.h"
@@ -311,7 +312,10 @@ void wifiInit(void)
     ESP_ERROR_CHECK(esp_netif_init());
     ESP_ERROR_CHECK(esp_event_loop_create_default());
     ap_netif = esp_netif_create_default_wifi_ap();
+    esp_netif_create_default_wifi_sta();
     uint8_t mac[6];
+
+    wifiManagerInit();
 
     wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT();
     ESP_ERROR_CHECK(esp_wifi_init(&cfg));
@@ -346,10 +350,14 @@ void wifiInit(void)
         wifi_config.ap.authmode = WIFI_AUTH_OPEN;
     }
 
-    ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_AP));
+    ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_APSTA));
     ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_AP, &wifi_config));
     ESP_ERROR_CHECK(esp_wifi_start());
     esp_wifi_set_channel(WIFI_CH, WIFI_SECOND_CHAN_NONE);
+
+    if (wifiManagerStart() != ESP_OK) {
+        DEBUG_PRINT_LOCAL("Wi-Fi STA manager not started");
+    }
 #ifdef CONFIG_ESPNOW_CONTROL
     espnow_config_t espnow_config = ESPNOW_INIT_CONFIG_DEFAULT();
     espnow_init(&espnow_config);

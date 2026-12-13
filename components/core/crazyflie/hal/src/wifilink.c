@@ -153,7 +153,6 @@ static void wifilinkTask(void *param)
 static int wifilinkReceiveCRTPPacket(CRTPPacket *p)
 {
     if (xQueueReceive(crtpPacketDelivery, p, M2T(100)) == pdTRUE) {
-        ledseqRun(&seq_linkUp);
         return 0;
     }
 
@@ -163,7 +162,6 @@ static int wifilinkReceiveCRTPPacket(CRTPPacket *p)
 static int wifilinkSendPacket(CRTPPacket *p)
 {
     ASSERT(p->size <= CRTP_MAX_DATA_SIZE);
-    ledseqRun(&seq_linkDown);
     return wifiSendData(p->size + 1, p->raw);
 }
 
