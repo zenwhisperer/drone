@@ -2,6 +2,7 @@ build/
 sdkconfig
 sdkconfig.old
 esp_idf
+.superpowers/
 .vscode/
 docs/zh_CN/md/_build
 docs/en/md/_build
