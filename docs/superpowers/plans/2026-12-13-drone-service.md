@@ -374,7 +374,7 @@ Expected: connection refused/404. (API tests were added after the server skeleto
 
 - [x] **Step 4: Build/flash and run API tests**
 
-Run `python tools/test/test_web_api.py --host <ip> --password espdrone`. Result: 16/16 safe tests PASS; with `--negative-ota --image`, 21/21 PASS. Service free heap after HTTP start: 44,784 B. Normal-mode free heap: 36,400 B.
+Run `python tools/test/test_web_api.py --host <ip> --password espdrone`. Result: 16/16 safe tests PASS; with `--wifi-save`, 18/18 PASS (save returns 200 before the delayed reconnect); with `--negative-ota --image`, 21/21 PASS. Service free heap after HTTP start: 44,908 B. Normal-mode free heap: 36,384 B.
 
 - [x] **Step 5: OTA A/B test**
 

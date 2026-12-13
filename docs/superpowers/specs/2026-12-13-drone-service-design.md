@@ -182,7 +182,7 @@ typedef struct {
   - OTA 上传；
   - “重启回飞行”。
 - `GET /api/status`：JSON 状态，包含 `version`、`free_heap`、`wifi_state`、`slot`（运行槽 0/1）、`active_flight_slot`（自检后写入的已确认槽）、`running_partition`。
-- `GET/POST /api/wifi`：读取/保存 3 路 Wi-Fi（优先级、启用、SSID/密码）。密码写入后不回显；密码留空表示保留同 SSID 旧密码。
+- `GET/POST /api/wifi`：读取/保存 3 路 Wi-Fi（优先级、启用、SSID/密码）。密码写入后不回显；密码留空表示保留同 SSID 旧密码。保存后先返回 HTTP 200，延迟 1 秒再断开 STA 并按新配置重连，避免浏览器把成功保存误报为网络失败。
 - `GET/POST /api/config`：精选配置（PID/trim/飞行模式/认证密码）。
 - `POST /api/ota`：原始二进制上传（`application/octet-stream`），写非活动槽。
 - `POST /api/reboot`：重启回飞行。
@@ -246,10 +246,10 @@ typedef struct {
 
 最终 Task 5 固件实测：
 
-- 静态 DIRAM：剩余 **232 B**（`.bss` 71,864 B，`.data` 20,816 B）。低于最初 2 KB 建议，是已知硬化项；Service 的 `drone_config_t` 已改到堆，HTTPD 16 KB 栈也在堆上。
-- 正常飞行模式：Free heap **36,400 B**（APSTA + 3 路配置管理器 + D9 + Service 入口任务），≥20 KB。
-- Service 模式：`Free heap after HTTP start` **44,784 B**（含 HTTPD 16 KB 栈），≥20 KB。
-- App 镜像：**1,002,976 B**；AB 槽 1,875 KiB，余量约 49%。
+- 静态 DIRAM：剩余 **224 B**（`.bss` 71,872 B，`.data` 20,816 B）。低于最初 2 KB 建议，是已知硬化项；Service 的 `drone_config_t` 已改到堆，HTTPD 16 KB 栈也在堆上。
+- 正常飞行模式：Free heap **36,384 B**（APSTA + 3 路配置管理器 + D9 + Service 入口任务），≥20 KB。
+- Service 模式：`Free heap after HTTP start` **44,908 B**（含 HTTPD 16 KB 栈），≥20 KB。
+- App 镜像：**1,003,520 B**；AB 槽 1,875 KiB，余量约 49%。
 - 结论：runtime gate 通过；静态余量紧，Task 6 不得再加大块静态缓冲，配置运行时使用堆或现有全局。
 - 后续若静态余量不足：把 `wifi_manager` 的 301 B profiles 等小静态块移到堆；不要缩减飞控任务栈。
 - PSRAM 当前未启用；不是默认方案。
@@ -278,9 +278,9 @@ typedef struct {
 - LAN OTA：`10.40.1.171/api/ota` 上传 1,002,976 B，约 8.5 秒；`ota_0 ↔ ota_1` 双向切换。
 - OTA 回滚确认：新槽自检后打印 `active flight slot N` + `OTA image confirmed on ota_N`；硬复位后仍从新槽启动。
 - 损坏镜像：非镜像/末字节翻转镜像均返回 400，运行槽不变；随后成功 OTA 恢复备用槽。
-- Web API：`tools/test/test_web_api.py` 安全用例 16/16 PASS；`--negative-ota --image` 21/21 PASS。
+- Web API：`tools/test/test_web_api.py` 安全用例 16/16 PASS；`--wifi-save` 18/18 PASS；`--negative-ota --image` 21/21 PASS。
 - Web 根页面、Basic Auth 401、错误密码 401、malformed JSON 400、4 路 Wi-Fi 400。
-- 配置 POST 往返一致；Wi-Fi POST 短暂断开 STA 后 18 秒内自动重连。
+- 配置 POST 往返一致；Wi-Fi POST 先返回 200，延迟 1 秒断开 STA，随后自动重连。
 - `POST /api/boot {"slot":1}` 切换并重启成功。
 - 未做：真实断电中断 OTA、启动即崩溃镜像回滚、双槽损坏 USB 救砖（Task 7）。
 

@@ -28,6 +28,8 @@ static const char *TAG = "WIFI_MGR";
 static wifi_profiles_t s_profiles;
 static wifi_state_t s_state = WIFI_STATE_OFF;
 static volatile bool s_connected;
+static volatile bool s_reload;
+static TickType_t s_reload_at;
 static bool s_started;
 static bool s_nvs_open;
 static nvs_handle_t s_nvs;
@@ -154,6 +156,13 @@ static void wifiManagerTask(void *arg)
     (void)arg;
 
     for (;;) {
+        if (s_reload && xTaskGetTickCount() >= s_reload_at) {
+            s_reload = false;
+            s_connected = false;
+            s_state = WIFI_STATE_CONNECTING;
+            esp_wifi_disconnect();
+        }
+
         if (s_profiles.count == 0) {
             s_state = WIFI_STATE_OFF;
             wifiLedSet(false);
@@ -281,9 +290,9 @@ esp_err_t wifiManagerSetProfiles(const wifi_profile_t *profiles, size_t count)
     }
 
     if (s_started) {
-        s_connected = false;
-        s_state = WIFI_STATE_CONNECTING;
-        esp_wifi_disconnect();
+        /* Let the HTTP response leave before dropping the STA link. */
+        s_reload = true;
+        s_reload_at = xTaskGetTickCount() + pdMS_TO_TICKS(1000);
     }
     return ESP_OK;
 }

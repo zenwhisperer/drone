@@ -97,8 +97,14 @@ async function saveWifi(){
       priority:parseInt(document.getElementById("pri"+i).value||i,10),
       enabled:document.getElementById("en"+i).checked});
   }
-  try { await postJson("/api/wifi", {profiles}); alert("Wi-Fi saved"); loadStatus(); }
-  catch(e){ alert("Wi-Fi save failed: "+e.message); }
+  try {
+    await postJson("/api/wifi", {profiles});
+    alert("Wi-Fi saved; reconnecting to the selected network.");
+    setTimeout(loadStatus, 5000);
+  } catch(e) {
+    if(String(e.message).includes("HTTP")) alert("Wi-Fi save failed: "+e.message);
+    else { alert("Wi-Fi saved; the STA link is reconnecting. Refresh in a few seconds."); setTimeout(loadStatus, 8000); }
+  }
 }
 function renderConfig(){
   const box=document.getElementById("configFields"); box.innerHTML="";
@@ -136,8 +142,17 @@ async function saveConfig(){
       for(let i=0;i<count;i++) out[key].push(parseFloat(document.getElementById("cfg_"+key+"_"+i).value));
     }
   }
-  try { await postJson("/api/config", out); alert("Config saved"); loadConfig(); }
-  catch(e){ alert("Config save failed: "+e.message); }
+  const passwordChanged = out.auth_password !== cfg.auth_password;
+  try {
+    await postJson("/api/config", out);
+    if(passwordChanged){
+      alert("Config saved. Password changed; reload and log in with the new password.");
+      location.reload();
+    } else {
+      alert("Config saved");
+      loadConfig();
+    }
+  } catch(e){ alert("Config save failed: "+e.message); }
 }
 function uploadFirmware(){
   const f=document.getElementById("fw").files[0];

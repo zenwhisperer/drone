@@ -13,6 +13,7 @@ byte has been flipped.
 import argparse
 import json
 import sys
+import time
 
 import requests
 
@@ -35,6 +36,8 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--host", required=True)
     parser.add_argument("--password", default="espdrone")
+    parser.add_argument("--wifi-save", action="store_true",
+                        help="save the current profile and verify STA reconnect")
     parser.add_argument("--negative-ota", action="store_true",
                         help="test rejected uploads (damages the inactive slot)")
     parser.add_argument("--image", help="ESPDrone.bin for the corrupt-image test")
@@ -112,6 +115,30 @@ def main() -> int:
     r = post("/api/wifi", json.dumps(too_many))
     c.check("4 wifi profiles rejected", r.status_code == 400,
             f"got {r.status_code}")
+
+    if args.wifi_save:
+        profiles = wifi.get("profiles", [])
+        payload = [{"ssid": p.get("ssid", ""), "password": "",
+                    "priority": p.get("priority", i),
+                    "enabled": p.get("enabled", False)}
+                   for i, p in enumerate(profiles)]
+        if not any(p["ssid"] and p["enabled"] for p in payload):
+            c.check("wifi profile available to save", False, str(payload))
+        else:
+            r = post("/api/wifi", json.dumps({"profiles": payload}), timeout=10)
+            c.check("wifi save returned before reconnect", r.status_code == 200,
+                    f"got {r.status_code} {r.text[:80]}")
+            connected = False
+            for _ in range(30):
+                try:
+                    s = get("/api/status").json()
+                    if s.get("wifi_state") == "connected":
+                        connected = True
+                        break
+                except requests.RequestException:
+                    pass
+                time.sleep(1)
+            c.check("wifi reconnected after save", connected)
 
     if args.negative_ota:
         partition_before = get("/api/status").json().get("running_partition")
