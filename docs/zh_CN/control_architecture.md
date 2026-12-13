@@ -461,6 +461,53 @@ if (thrustLocked || (rawThrust < MIN_THRUST)) {
 
 ---
 
+## 9. 正式解锁状态机
+
+代码：`components/core/crazyflie/modules/src/arm_state.c`，集成在
+`crtp_commander_rpyt.c`、`stabilizer.c`、`system.c`。
+
+- 上电默认未解锁；`systemSetArmed(true)` 被忽略，解锁只由油门状态机拥有。
+- APP 先发 0 油门解锁 `thrustLocked`，之后油门 > 0 → 解锁。
+- 油门为 0 持续 1 秒 → 上锁。
+- 遥控失联（commander 看门狗超时）→ 油门归零 → 上锁。
+- 急停/严重低电量/传感器自检失败 → 上锁；自检失败时不启动飞控。
+- Service 模式不初始化飞控，`armed` 强制为 false。
+
+## 10. OTA 与 Service 模式
+
+代码：`components/service_mode/`、`partitions_ota_ab.csv`、`main/main.c`。
+
+- AB-only：`ota_0` @0x20000，`ota_1` @0x200000，各 1.875 MiB，无 factory。
+- 正常模式不启动 HTTP；Service 模式不启动飞控/传感器/电机。
+- Service 入口：
+  - SW1 长按 3 秒（GPIO0/GPIO1 都检查），或
+  - CRTP 参数 `system.service=1`（`tools/service_enter.py`）。
+  - 两者都要求未解锁 + 电机实际停转；写入一次性 NVS 标志后重启。
+- Service Wi-Fi 为 APSTA：SoftAP + 已保存 STA；HTTP 同时监听
+  `192.168.43.42` 和 STA IP。
+- Web 后台：`service_http.c` + 嵌入式 `index.html`；Basic Auth；配置存
+  `wifi_cfg` NVS。
+- OTA：上传应用镜像到非活动槽，检查 `project_name/version`，`esp_ota_end`
+  校验后切换启动槽；新固件自检通过后
+  `esp_ota_mark_app_valid_cancel_rollback()` 并写 `active_flight_slot`。
+  未确认就复位会由 bootloader 回滚旧槽。
+- 详细操作和验收表见 `docs/zh_CN/ota_service_guide.md`。
+
+## 11. Web 配置如何进入飞控
+
+- `main` 在正常启动、飞控任务创建前从 `wifi_cfg` 读取 `drone_config_t`，
+  映射为堆上的 `flight_config_t`，通过 `flightConfigSet()` 发布；不新增
+  大块静态配置。
+- `attitude_pid_controller.c` 在初始化时覆盖姿态环/速率环 kp/ki/kd。
+- `controller_pid.c` 把 trim 加到送入姿态 PID 的局部期望角并夹到
+  `max_angle`；不会修改持续累加的 `attitudeDesired`。
+- `crtp_commander_rpyt.c` 夹紧最大角度、最大 yaw 速率、最大/最小推力，
+  并在初始化时把 `x_mode` 映射到 X/Plus `yawMode`。
+- 运行期仍可通过 CRTP 参数（`pid_attitude.*`、`pid_rate.*`、
+  `flightmode.*`）覆盖；下次启动会重新应用 Web 配置。
+
+---
+
 ## 附录：当前构建基线
 
 | 项目 | 值 |
@@ -468,9 +515,11 @@ if (thrustLocked || (rawThrust < MIN_THRUST)) {
 | ESP-IDF | v5.5.6 |
 | Target | `esp32s2` |
 | 板型 | `CONFIG_TARGET_ESP32_S2_DRONE_V1_2=y` |
-| 固件大小 | 0xdddf0（约 888 KB） |
-| 应用分区 | 1 MB，剩余约 13% |
-| Flash 配置 | 2 MB 分区（板载 4 MB） |
-| DIRAM | 170,912 / 172,032 B（99.35%） |
+| 固件大小 | 1,005,184 B（约 982 KB） |
+| 应用分区 | AB-only，每槽 1.875 MiB，剩余约 49% |
+| Flash 配置 | 4 MB，自定义 AB 分区表 |
+| DIRAM | 171,808 / 172,032 B（剩余 224 B） |
+| 正常模式 Free heap | 约 36,056 B |
+| Service 模式 Free heap | 约 44,904 B（HTTPD 16 KB 栈） |
 | PWM | 15 kHz，8 位 |
 | 电机引脚 | M1=GPIO5，M2=GPIO6，M3=GPIO3，M4=GPIO4 |
