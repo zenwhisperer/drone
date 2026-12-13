@@ -31,6 +31,7 @@
 #include "commander.h"
 #include "estimator.h"
 #include "crtp.h"
+#include "flight_config.h"
 #include "param.h"
 #include "arm_state.h"
 #include "FreeRTOS.h"
@@ -84,6 +85,14 @@ static bool thrustLocked = true;
 static bool altHoldMode = false;
 static bool posHoldMode = false;
 static bool posSetMode = false;
+
+void crtpCommanderRpytInit(void)
+{
+  const flight_config_t *cfg = flightConfigGet();
+  if (cfg != NULL) {
+    yawMode = cfg->x_mode ? XMODE : PLUSMODE;
+  }
+}
 
 /**
  * Set flight mode deponds on the present sensors
@@ -164,6 +173,18 @@ static void yawModeUpdate(setpoint_t *setpoint)
 void crtpCommanderRpytDecodeSetpoint(setpoint_t *setpoint, CRTPPacket *pk)
 {
   struct CommanderCrtpLegacyValues *values = (struct CommanderCrtpLegacyValues*)pk->data;
+  const flight_config_t *cfg = flightConfigGet();
+
+  float minThrust = MIN_THRUST;
+  float maxThrust = MAX_THRUST;
+  float maxAngle = 180.0f;
+  float maxYawRate = 360.0f;
+  if (cfg != NULL) {
+    minThrust = cfg->min_thrust;
+    maxThrust = cfg->max_thrust;
+    maxAngle = cfg->max_angle;
+    maxYawRate = cfg->max_yaw_rate;
+  }
 
   if (commanderGetActivePriority() == COMMANDER_PRIORITY_DISABLE) {
     thrustLocked = true;
@@ -175,10 +196,10 @@ void crtpCommanderRpytDecodeSetpoint(setpoint_t *setpoint, CRTPPacket *pk)
   // Thrust
   uint16_t rawThrust = values->thrust;
 
-  if (thrustLocked || (rawThrust < MIN_THRUST)) {
+  if (thrustLocked || (rawThrust < minThrust)) {
     setpoint->thrust = 0;
   } else {
-    setpoint->thrust = fminf(rawThrust, MAX_THRUST);
+    setpoint->thrust = flightConfigClampThrust(rawThrust, minThrust, maxThrust);
   }
 
   if (altHoldMode) {
@@ -231,7 +252,7 @@ void crtpCommanderRpytDecodeSetpoint(setpoint_t *setpoint, CRTPPacket *pk)
     } else {
       setpoint->mode.roll = modeAbs;
       setpoint->attitudeRate.roll = 0;
-      setpoint->attitude.roll = values->roll;
+      setpoint->attitude.roll = flightConfigClampAngle(values->roll, maxAngle);
     }
 
     if (stabilizationModePitch == RATE) {
@@ -241,7 +262,7 @@ void crtpCommanderRpytDecodeSetpoint(setpoint_t *setpoint, CRTPPacket *pk)
     } else {
       setpoint->mode.pitch = modeAbs;
       setpoint->attitudeRate.pitch = 0;
-      setpoint->attitude.pitch = values->pitch;
+      setpoint->attitude.pitch = flightConfigClampAngle(values->pitch, maxAngle);
     }
 
     setpoint->velocity.x = 0;
@@ -252,7 +273,8 @@ void crtpCommanderRpytDecodeSetpoint(setpoint_t *setpoint, CRTPPacket *pk)
   if (!posSetMode) {
     if (stabilizationModeYaw == RATE) {
       // legacy rate input is inverted
-      setpoint->attitudeRate.yaw = -values->yaw;
+      setpoint->attitudeRate.yaw =
+          flightConfigClampRate(-values->yaw, maxYawRate);
       yawModeUpdate(setpoint);
       setpoint->mode.yaw = modeVelocity;
     } else {

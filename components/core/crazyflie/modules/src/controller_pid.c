@@ -3,6 +3,7 @@
 #include "stabilizer_types.h"
 
 #include "attitude_controller.h"
+#include "flight_config.h"
 #include "sensfusion6.h"
 #include "position_controller.h"
 #include "controller_pid.h"
@@ -89,8 +90,18 @@ void controllerPid(control_t *control, setpoint_t *setpoint,
       attitudeDesired.pitch = setpoint->attitude.pitch;
     }
 
+    float rollDesired = attitudeDesired.roll;
+    float pitchDesired = attitudeDesired.pitch;
+    const flight_config_t *cfg = flightConfigGet();
+    if (cfg != NULL) {
+      rollDesired = flightConfigTrimAngle(attitudeDesired.roll,
+                                          cfg->trim_roll, cfg->max_angle);
+      pitchDesired = flightConfigTrimAngle(attitudeDesired.pitch,
+                                           cfg->trim_pitch, cfg->max_angle);
+    }
+
     attitudeControllerCorrectAttitudePID(state->attitude.roll, state->attitude.pitch, state->attitude.yaw,
-                                attitudeDesired.roll, attitudeDesired.pitch, attitudeDesired.yaw,
+                                rollDesired, pitchDesired, attitudeDesired.yaw,
                                 &rateDesired.roll, &rateDesired.pitch, &rateDesired.yaw);
 
     // For roll and pitch, if velocity mode, overwrite rateDesired with the setpoint

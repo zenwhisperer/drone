@@ -1,5 +1,6 @@
 idf_component_register(SRCS "service_mode.c" "service_flag.c" "service_wifi.c"
-                            "service_http.c" "config_store.c" "ota_update.c"
+                            "service_http.c" "config_store.c" "config_validate.c"
+                            "ota_update.c"
                        INCLUDE_DIRS "include"
                        EMBED_FILES "index.html"
                        REQUIRES esp_http_server app_update esp_app_format esp_partition

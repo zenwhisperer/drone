@@ -391,32 +391,38 @@ git commit -m "feat: add service web backend, config store and OTA"
 
 ## Task 6: Apply PID/Trim/Flight-Mode Config to Flight Firmware
 
-**Files:**
+**Files (actual):**
+- Create: `components/core/crazyflie/modules/interface/flight_config.h`
+- Create: `components/core/crazyflie/modules/src/flight_config.c`
 - Modify: `components/core/crazyflie/modules/src/attitude_pid_controller.c`
-- Modify: `components/core/crazyflie/modules/src/controller_pid.c` (if needed)
+- Modify: `components/core/crazyflie/modules/src/controller_pid.c`
 - Modify: `components/core/crazyflie/modules/src/crtp_commander_rpyt.c`
-- Modify: `components/core/crazyflie/modules/src/system.c` (config load hook only; OTA confirm already done)
-- Modify: `components/core/crazyflie/modules/src/stabilizer.c` (config load order)
+- Modify: `components/core/crazyflie/modules/src/crtp_commander.c` / `interface/crtp_commander.h`
+- Modify: `main/main.c` (load config before flight tasks)
+- Create: `components/service_mode/config_validate.c` / `include/config_validate.h` / `include/config_types.h`
+- Test: `tools/test/test_flight_config.c`, `tools/test/test_config_validate.c`
 
 **Interfaces:**
 - Consumes: `configStoreLoad()`; PID objects; setpoint clamps.
 - Produces: runtime PID/trim/flight-mode values from NVS applied at boot. OTA valid marker + `active_flight_slot` are already implemented in Task 5 (`otaUpdateConfirmBoot()` after self-test).
 
-- [ ] **Step 1: Write a host test for config clamp/validation**
+- [x] **Step 1: Write a host test for config clamp/validation**
 
-Test min/max angle, thrust, PID limits; reject NaN/out-of-range. `tools/test/test_config_store.c`.
+`test_flight_config.c` covers angle/rate/thrust clamps, NaN, and invalid limits. `test_config_validate.c` covers PID/trim/flight-mode ranges, NaN, magic/version, NULL, and password. Both were run red before implementation. The planned name `test_config_store.c` became `test_config_validate.c` after extracting pure validation from the NVS store.
 
-- [ ] **Step 2: Implement config load/apply**
+- [x] **Step 2: Implement config load/apply**
 
-- After `controllerInit`, apply PID kp/ki/kd overrides; after estimator init, apply trim; in `crtp_commander_rpyt`, clamp setpoints to configured max angle/rate/thrust.
-- Use a heap-allocated or existing config object; static DIRAM free is only 232 B. Do not add a large static `drone_config_t`.
-- OTA valid marker/active slot: already done in Task 5. On critical sensor failure, existing self-test failure stops start; explicit `esp_ota_mark_app_invalid_rollback_and_reboot()` can be added in Task 6.
+- `main` loads `drone_config_t` from NVS before `platformInit()`, maps it to a heap `flight_config_t`, and publishes it via `flightConfigSet()`; no static config object.
+- `attitudeControllerInit` overrides all attitude/rate PID kp/ki/kd and logs the applied values.
+- `controllerPid` adds trim to the attitude setpoint and clamps to `max_angle`.
+- `crtpCommanderRpytDecodeSetpoint` clamps angle, yaw rate, and thrust; `crtpCommanderRpytInit` maps `x_mode` to X/Plus.
+- OTA valid marker/active slot already done in Task 5. Critical sensor failure still stops start via self-test; explicit invalid-rollback is not added.
 
-- [ ] **Step 3: Build/flash/bench test**
+- [x] **Step 3: Build/flash/bench test**
 
-Set PID via web, reboot, verify logs/behavior; restore defaults; verify OTA valid marker and slot.
+Default boot log: `angle=30.0 yaw=90.0 thrust=1000-60000 trim=0.0/0.0 x=1`, PID `att 5.30/5.30/6.00 rate 190/190/120`. Custom config via web (`att_kp=7.5`, `trim_roll=3`, `max_angle=20`, `max_yaw_rate=60`, `thrust=1500..50000`, `x_mode=0`) produced `angle=20.0 yaw=60.0 thrust=1500-50000 trim=3.0/0.0 x=0` and PID `att 7.50/5.30/6.00`; defaults restored and verified again. Out-of-range config rejected with 400; hard reset after OTA booted `ota_1` and re-applied config. Normal heap 35,960 B; static DIRAM free 224 B; image 1,005,040 B. No-prop flight test remains for the human.
 
-- [ ] **Step 4: Commit**
+- [x] **Step 4: Commit**
 
 ```bash
 git add components/core/crazyflie/modules tools/test

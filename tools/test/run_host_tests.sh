@@ -20,3 +20,19 @@ cc -std=c11 -Wall -Wextra -Werror \
    -o "$OUT_DIR/test_wifi_profiles"
 "$OUT_DIR/test_wifi_profiles"
 echo "wifi_profile host test: PASS"
+
+cc -std=c11 -Wall -Wextra -Werror \
+   -I "$ROOT/components/core/crazyflie/modules/interface" \
+   "$ROOT/tools/test/test_flight_config.c" \
+   "$ROOT/components/core/crazyflie/modules/src/flight_config.c" \
+   -lm -o "$OUT_DIR/test_flight_config"
+"$OUT_DIR/test_flight_config"
+echo "flight_config host test: PASS"
+
+cc -std=c11 -Wall -Wextra -Werror \
+   -I "$ROOT/components/service_mode/include" \
+   "$ROOT/tools/test/test_config_validate.c" \
+   "$ROOT/components/service_mode/config_validate.c" \
+   -lm -o "$OUT_DIR/test_config_validate"
+"$OUT_DIR/test_config_validate"
+echo "config_validate host test: PASS"

@@ -200,8 +200,16 @@ typedef struct {
   - 姿态环 roll/pitch/yaw 的 kp/ki/kd；
   - 速率环 roll/pitch/yaw 的 kp/ki/kd。
 - Trim：roll/pitch 角度补偿。
-- 飞行模式：最大 roll/pitch 角度、最大 yaw 速率、最大/最小推力、X/Plus 模式（如果固件侧可运行时应用）。
+- 飞行模式：最大 roll/pitch 角度、最大 yaw 速率、最大/最小推力、X/Plus 模式。
 - Web/OTA 管理密码。
+
+**应用方式（Task 6）：**
+
+- `main` 在正常启动、飞控任务创建前从 NVS 读取配置，用堆分配 `flight_config_t` 并通过只读指针交给飞控；不新增静态 `drone_config_t`。
+- PID kp/ki/kd 在 `attitudeControllerInit()` 中覆盖姿态环/速率环 PID 对象；现有 `pid_attitude`/`pid_rate` CRTP 参数同步反映。
+- trim 作为姿态期望角偏移，在 `controllerPid()` 中只加到送入 PID 的局部期望角（不修改持续累加的 `attitudeDesired`），并夹到 `max_angle`；只影响角度/位置模式，纯 rate 模式不受影响。
+- `max_angle`/`max_yaw_rate`/`max_thrust`/`min_thrust` 在 CRTP commander 解码时夹紧；低于 `min_thrust` 的油门输出 0，保持解锁门控语义。
+- `x_mode` 在 commander 初始化时映射到 X/Plus `yawMode`；运行期 `flightmode.yawMode` 参数仍可覆盖。
 
 **只读：**
 
@@ -244,13 +252,13 @@ typedef struct {
 
 ## 11. 内存可行性（Go/No-Go）
 
-最终 Task 5 固件实测：
+当前 Task 6 固件实测：
 
 - 静态 DIRAM：剩余 **224 B**（`.bss` 71,872 B，`.data` 20,816 B）。低于最初 2 KB 建议，是已知硬化项；Service 的 `drone_config_t` 已改到堆，HTTPD 16 KB 栈也在堆上。
-- 正常飞行模式：Free heap **36,384 B**（APSTA + 3 路配置管理器 + D9 + Service 入口任务），≥20 KB。
-- Service 模式：`Free heap after HTTP start` **44,908 B**（含 HTTPD 16 KB 栈），≥20 KB。
-- App 镜像：**1,003,520 B**；AB 槽 1,875 KiB，余量约 49%。
-- 结论：runtime gate 通过；静态余量紧，Task 6 不得再加大块静态缓冲，配置运行时使用堆或现有全局。
+- 正常飞行模式：Free heap **36,056 B**（APSTA + 3 路配置管理器 + D9 + Service 入口任务），≥20 KB。
+- Service 模式：`Free heap after HTTP start` **44,904 B**（含 HTTPD 16 KB 栈），≥20 KB。
+- App 镜像：**1,005,184 B**；AB 槽 1,875 KiB，余量约 49%。
+- 结论：runtime gate 通过；静态余量紧，后续任务不得再加大块静态缓冲，配置运行时使用堆或现有全局。
 - 后续若静态余量不足：把 `wifi_manager` 的 301 B profiles 等小静态块移到堆；不要缩减飞控任务栈。
 - PSRAM 当前未启用；不是默认方案。
 
@@ -282,7 +290,9 @@ typedef struct {
 - Web 根页面、Basic Auth 401、错误密码 401、malformed JSON 400、4 路 Wi-Fi 400。
 - 配置 POST 往返一致；Wi-Fi POST 先返回 200，延迟 1 秒断开 STA，随后自动重连。
 - `POST /api/boot {"slot":1}` 切换并重启成功。
-- 未做：真实断电中断 OTA、启动即崩溃镜像回滚、双槽损坏 USB 救砖（Task 7）。
+- Task 6：默认配置启动日志 `angle=30.0 yaw=90.0 thrust=1000-60000 trim=0.0/0.0 x=1`，PID `att 5.30/5.30/6.00 rate 190/190/120`；写入自定义配置后日志为 `angle=20.0 yaw=60.0 thrust=1500-50000 trim=3.0/0.0 x=0`、PID `att 7.50/5.30/6.00`；恢复默认后再次验证。
+- Task 6：越界配置 `max_angle=46` 被 API 400 拒绝且配置不变；硬复位后从 `ota_1` 启动并重新应用配置。
+- 未做：真实断电中断 OTA、启动即崩溃镜像回滚、双槽损坏 USB 救砖（Task 7）；带桨飞行验证。
 
 ## 13. 风险/待确认
 

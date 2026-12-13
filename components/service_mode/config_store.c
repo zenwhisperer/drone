@@ -1,8 +1,8 @@
 #include "config_store.h"
 
-#include <math.h>
 #include <string.h>
 
+#include "config_validate.h"
 #include "esp_log.h"
 #include "nvs.h"
 #include "nvs_flash.h"
@@ -16,46 +16,6 @@
 static const char *TAG = "CONFIG_STORE";
 static nvs_handle_t s_nvs;
 static bool s_nvs_open;
-
-static bool finiteInRange(float value, float min, float max)
-{
-    return isfinite(value) && value >= min && value <= max;
-}
-
-static bool configValid(const drone_config_t *cfg)
-{
-    if (cfg->magic != DRONE_CONFIG_MAGIC ||
-        cfg->version != DRONE_CONFIG_VERSION) {
-        return false;
-    }
-
-    for (int i = 0; i < 3; i++) {
-        if (!finiteInRange(cfg->att_kp[i], 0, 1000) ||
-            !finiteInRange(cfg->att_ki[i], 0, 1000) ||
-            !finiteInRange(cfg->att_kd[i], 0, 1000) ||
-            !finiteInRange(cfg->rate_kp[i], 0, 5000) ||
-            !finiteInRange(cfg->rate_ki[i], 0, 5000) ||
-            !finiteInRange(cfg->rate_kd[i], 0, 1000)) {
-            return false;
-        }
-    }
-
-    if (!finiteInRange(cfg->trim_roll, -20, 20) ||
-        !finiteInRange(cfg->trim_pitch, -20, 20) ||
-        !finiteInRange(cfg->max_angle, 0, 45) ||
-        !finiteInRange(cfg->max_yaw_rate, 0, 360) ||
-        !finiteInRange(cfg->max_thrust, 0, 60000) ||
-        !finiteInRange(cfg->min_thrust, 0, cfg->max_thrust) ||
-        (cfg->x_mode != 0 && cfg->x_mode != 1)) {
-        return false;
-    }
-
-    if (cfg->auth_password[0] == '\0') {
-        return false;
-    }
-
-    return true;
-}
 
 void configStoreDefaults(drone_config_t *out)
 {
@@ -133,7 +93,7 @@ esp_err_t configStoreLoad(drone_config_t *out)
 
     size_t length = sizeof(*out);
     esp_err_t err = nvs_get_blob(s_nvs, CONFIG_KEY, out, &length);
-    if (err != ESP_OK || length != sizeof(*out) || !configValid(out)) {
+    if (err != ESP_OK || length != sizeof(*out) || !configValidate(out)) {
         configStoreDefaults(out);
         return ESP_ERR_NOT_FOUND;
     }
@@ -142,7 +102,7 @@ esp_err_t configStoreLoad(drone_config_t *out)
 
 esp_err_t configStoreSave(const drone_config_t *in)
 {
-    if (in == NULL || !configValid(in) || !s_nvs_open) {
+    if (in == NULL || !configValidate(in) || !s_nvs_open) {
         return ESP_ERR_INVALID_ARG;
     }
 

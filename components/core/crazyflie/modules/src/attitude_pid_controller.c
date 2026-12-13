@@ -28,9 +28,12 @@
 #include "FreeRTOS.h"
 
 #include "attitude_controller.h"
+#include "flight_config.h"
 #include "pid.h"
 #include "param.h"
 #include "log.h"
+#define DEBUG_MODULE "PID"
+#include "debug_cf.h"
 
 #define ATTITUDE_LPF_CUTOFF_FREQ      15.0f
 #define ATTITUDE_LPF_ENABLE false
@@ -89,6 +92,33 @@ void attitudeControllerInit(const float updateDt)
   pidSetIntegralLimit(&pidRoll,  PID_ROLL_INTEGRATION_LIMIT);
   pidSetIntegralLimit(&pidPitch, PID_PITCH_INTEGRATION_LIMIT);
   pidSetIntegralLimit(&pidYaw,   PID_YAW_INTEGRATION_LIMIT);
+
+  const flight_config_t *cfg = flightConfigGet();
+  if (cfg != NULL) {
+    pidSetKp(&pidRollRate,  cfg->rate_kp[0]);
+    pidSetKi(&pidRollRate,  cfg->rate_ki[0]);
+    pidSetKd(&pidRollRate,  cfg->rate_kd[0]);
+    pidSetKp(&pidPitchRate, cfg->rate_kp[1]);
+    pidSetKi(&pidPitchRate, cfg->rate_ki[1]);
+    pidSetKd(&pidPitchRate, cfg->rate_kd[1]);
+    pidSetKp(&pidYawRate,   cfg->rate_kp[2]);
+    pidSetKi(&pidYawRate,   cfg->rate_ki[2]);
+    pidSetKd(&pidYawRate,   cfg->rate_kd[2]);
+
+    pidSetKp(&pidRoll,  cfg->att_kp[0]);
+    pidSetKi(&pidRoll,  cfg->att_ki[0]);
+    pidSetKd(&pidRoll,  cfg->att_kd[0]);
+    pidSetKp(&pidPitch, cfg->att_kp[1]);
+    pidSetKi(&pidPitch, cfg->att_ki[1]);
+    pidSetKd(&pidPitch, cfg->att_kd[1]);
+    pidSetKp(&pidYaw,   cfg->att_kp[2]);
+    pidSetKi(&pidYaw,   cfg->att_ki[2]);
+    pidSetKd(&pidYaw,   cfg->att_kd[2]);
+
+    DEBUG_PRINTI("PID config: att %.2f/%.2f/%.2f rate %.2f/%.2f/%.2f",
+                 pidRoll.kp, pidPitch.kp, pidYaw.kp,
+                 pidRollRate.kp, pidPitchRate.kp, pidYawRate.kp);
+  }
 
   isInit = true;
 }

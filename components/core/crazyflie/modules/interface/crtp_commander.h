@@ -38,6 +38,7 @@ typedef enum {
 }FlightMode;
 
 void crtpCommanderInit(void);
+void crtpCommanderRpytInit(void);
 void crtpCommanderRpytDecodeSetpoint(setpoint_t *setpoint, CRTPPacket *pk);
 void crtpCommanderGenericDecodeSetpoint(setpoint_t *setpoint, CRTPPacket *pk);
 void setCommandermode(FlightMode mode);

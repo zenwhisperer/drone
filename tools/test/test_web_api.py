@@ -108,6 +108,15 @@ def main() -> int:
                 r.status_code == 200 and r.json() == before,
                 f"got {r.status_code}")
 
+    r = post("/api/config", json.dumps({"max_angle": 46}))
+    c.check("out-of-range config rejected", r.status_code == 400,
+            f"got {r.status_code}")
+    if before is not None:
+        r = get("/api/config")
+        c.check("config unchanged after out-of-range POST",
+                r.status_code == 200 and r.json() == before,
+                f"got {r.status_code}")
+
     too_many = {"profiles": [
         {"ssid": f"test-{i}", "password": "", "priority": i, "enabled": False}
         for i in range(4)
