@@ -35,6 +35,7 @@ idf_component_register(SRCS "./hal/src/buzzer.c"
                 ${crazyflie_transport_sources}
                 "./modules/src/app_handler.c" 
                 "./modules/src/app_channel.c" 
+                "./modules/src/arm_state.c"
                 "./modules/src/attitude_pid_controller.c"
                 "./modules/src/comm.c"
                 "./modules/src/commander.c"

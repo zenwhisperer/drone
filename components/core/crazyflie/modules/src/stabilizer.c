@@ -36,6 +36,7 @@
 #include "param.h"
 #include "motors.h"
 #include "pm_esplane.h"
+#include "arm_state.h"
 #include "esp_timer.h"
 #include "stabilizer.h"
 #include "sensors.h"
@@ -254,6 +255,7 @@ static void stabilizerTask(void* param)
   systemWaitStart();
 
   if (!sensorsSelfTestPassed) {
+    armStateForceDisarm();
     powerStop();
     DEBUG_PRINT("Critical sensor self-test failed; stabilization task halted.\n");
     while (true) {
@@ -278,6 +280,7 @@ static void stabilizerTask(void* param)
   while(1) {
     // The sensor should unlock at 1kHz
     sensorsWaitDataReady();
+    armStateTick(tick);
 
     if (startPropTest != false) {
       // TODO: What happens with estimator when we run tests after startup?
@@ -309,9 +312,17 @@ static void stabilizerTask(void* param)
       sitAwUpdateSetpoint(&setpoint, &sensorData, &state);
       //collisionAvoidanceUpdateSetpoint(&setpoint, &sensorData, &state, tick);
 
+      armStateOnThrottle((uint16_t) setpoint.thrust, false, tick);
+
       controller(&control, &setpoint, &sensorData, &state, tick);
 
       checkEmergencyStopTimeout();
+
+      if (emergencyStop ||
+          (commanderGetInactivityTime() > M2T(500)) ||
+          pmIsBatteryLow()) {
+        armStateForceDisarm();
+      }
 
       checkStops = systemIsArmed();
       if (emergencyStop || (systemIsArmed() == false)) {

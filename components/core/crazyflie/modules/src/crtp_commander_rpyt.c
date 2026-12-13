@@ -32,7 +32,9 @@
 #include "estimator.h"
 #include "crtp.h"
 #include "param.h"
+#include "arm_state.h"
 #include "FreeRTOS.h"
+#include "task.h"
 #include "num.h"
 #include "stm32_legacy.h"
 #define DEBUG_MODULE "MODE"
@@ -187,6 +189,8 @@ void crtpCommanderRpytDecodeSetpoint(setpoint_t *setpoint, CRTPPacket *pk)
   } else {
     setpoint->mode.z = modeDisable;
   }
+
+  armStateOnThrottle((uint16_t) setpoint->thrust, thrustLocked, xTaskGetTickCount());
 
   // roll/pitch
   if (posHoldMode) {

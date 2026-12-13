@@ -41,6 +41,7 @@
 #include "pm_esplane.h"
 #include "config.h"
 #include "system.h"
+#include "arm_state.h"
 #include "platform.h"
 //#include "storage.h"
 #include "configblock.h"
@@ -75,9 +76,8 @@
 /* Private variable */
 static bool selftestPassed;
 static bool canFly;
-/* Motors must remain inhibited until an explicit runtime arm command. */
-static bool armed = false;
-static bool forceArm;
+/* Motors stay inhibited until the throttle arming state machine arms. */
+static int8_t armedStateLog;
 static bool isInit;
 
 STATIC_MEM_TASK_ALLOC(systemTask, SYSTEM_TASK_STACKSIZE);
@@ -106,6 +106,8 @@ void systemInit(void)
 
   canStartMutex = xSemaphoreCreateMutexStatic(&canStartMutexBuffer);
   xSemaphoreTake(canStartMutex, portMAX_DELAY);
+
+  armStateInit();
 
   sysLoadInit();
 
@@ -328,13 +330,16 @@ bool systemCanFly(void)
 
 void systemSetArmed(bool val)
 {
-  armed = val;
+  /* Arming is owned by the throttle state machine; explicit true is ignored. */
+  if (!val) {
+    armStateForceDisarm();
+  }
 }
 
 bool systemIsArmed()
 {
-
-  return armed || forceArm;
+  armedStateLog = armStateIsArmed();
+  return armedStateLog != 0;
 }
 // void vApplicationIdleHook( void )
 // {
@@ -365,11 +370,10 @@ PARAM_GROUP_STOP(cpu)*/
 
 PARAM_GROUP_START(system)
 PARAM_ADD(PARAM_INT8 | PARAM_RONLY, selftestPassed, &selftestPassed)
-PARAM_ADD(PARAM_INT8, forceArm, &forceArm)
 PARAM_GROUP_STOP(sytem)
 
 /* Loggable variables */
 LOG_GROUP_START(sys)
 LOG_ADD(LOG_INT8, canfly, &canFly)
-LOG_ADD(LOG_INT8, armed, &armed)
+LOG_ADD(LOG_INT8, armed, &armedStateLog)
 LOG_GROUP_STOP(sys)
