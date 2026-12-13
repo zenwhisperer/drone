@@ -92,7 +92,7 @@ void controllerPid(control_t *control, setpoint_t *setpoint,
 
     float rollDesired = attitudeDesired.roll;
     float pitchDesired = attitudeDesired.pitch;
-    const flight_config_t *cfg = flightConfigGet();
+    const flight_config_t *cfg = flightConfigGetOrDefault();
     if (cfg != NULL) {
       rollDesired = flightConfigTrimAngle(attitudeDesired.roll,
                                           cfg->trim_roll, cfg->max_angle);

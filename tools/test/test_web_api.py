@@ -63,6 +63,12 @@ def main() -> int:
     r = get("/api/status", credentials=(DEFAULT_USER, "wrong-password"))
     c.check("wrong password rejected", r.status_code == 401, f"got {r.status_code}")
 
+    r = requests.get(base + "/api/status",
+                     headers={"Authorization": "Basic !!!"},
+                     timeout=args.timeout)
+    c.check("malformed auth rejected", r.status_code == 401,
+            f"got {r.status_code}")
+
     r = get("/api/status")
     ok = r.status_code == 200
     status = r.json() if ok else {}
@@ -107,6 +113,20 @@ def main() -> int:
         c.check("config unchanged after malformed POST",
                 r.status_code == 200 and r.json() == before,
                 f"got {r.status_code}")
+
+    r = post("/api/config", json.dumps({"max_angle": 20}),
+             credentials=(DEFAULT_USER, "wrong-password"))
+    c.check("wrong password cannot write config", r.status_code == 401,
+            f"got {r.status_code}")
+    if before is not None:
+        r = get("/api/config")
+        c.check("config unchanged after wrong-password POST",
+                r.status_code == 200 and r.json() == before,
+                f"got {r.status_code}")
+
+    r = post("/api/config", b"{" + b" " * 5000)
+    c.check("oversized config body rejected", r.status_code == 400,
+            f"got {r.status_code}")
 
     r = post("/api/config", json.dumps({"max_angle": 46}))
     c.check("out-of-range config rejected", r.status_code == 400,

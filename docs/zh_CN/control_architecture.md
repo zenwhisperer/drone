@@ -353,22 +353,20 @@ ledc_timer_config_t ledc_timer = {
 
 ### 6.1 解锁门槛
 
-当前 master 的代码：
+正式固件使用油门状态机，`forceArm` 旁路已删除：
 
-```c
-// system.c:79
-static bool armed = false;
-
-// system.c:329
-void systemSetArmed(bool val) { armed = val; }
-
-// system.c:334
-bool systemIsArmed() { return armed || forceArm; }
+```text
+上电: armed = false
+APP 先发 thrust == 0（解锁 thrustLocked）
+之后 thrust > 0 → armed = true
+thrust == 0 持续 1 秒 → armed = false
+失联 > 500 ms / 急停 / 严重低电量 / 自检失败 → 强制 disarm
 ```
 
-全仓库没有找到 `systemSetArmed(true)` 的调用点。也就是说，**上电默认锁定电机**；实际试飞前需要通过参数把 `system.forceArm` 设为 1（cfclient 参数面板，或确认 APP 是否写入该参数），否则 `stabilizerTask` 会一直执行 `powerStop()`，电机不会转。
-
-`system.forceArm` 参数注册在 `system.c:368`。
+- 状态机在 `components/core/crazyflie/modules/src/arm_state.c`。
+- 只在 stabilizer 任务里用**同一个毫秒时基**调用 `armStateOnThrottle()` / `armStateTick()`；CRTP 任务不再直接解锁。
+- `systemSetArmed(true)` 被忽略；`systemSetArmed(false)` 强制上锁。
+- 未解锁时 `stabilizerTask` 每轮调用 `powerStop()`。
 
 ### 6.2 油门锁定
 
@@ -387,7 +385,9 @@ if (thrustLocked || (rawThrust < MIN_THRUST)) {
 
 - `thrustLocked` 初始为 true
 - 必须收到一次 `thrust == 0` 才会解锁
-- `MIN_THRUST = 1000`，`MAX_THRUST = 60000`
+- `min_thrust` 默认 1000，`max_thrust` 默认 60000；可在 Web 配置页修改
+- 低于 `min_thrust` 的油门输出 0；`max_thrust` 为上限
+- 状态机的解锁/上锁由 stabilizer 任务根据最终 `setpoint.thrust` 更新
 
 ### 6.3 通信超时
 
@@ -515,11 +515,11 @@ if (thrustLocked || (rawThrust < MIN_THRUST)) {
 | ESP-IDF | v5.5.6 |
 | Target | `esp32s2` |
 | 板型 | `CONFIG_TARGET_ESP32_S2_DRONE_V1_2=y` |
-| 固件大小 | 1,005,184 B（约 982 KB） |
+| 固件大小 | 1,006,432 B（约 982 KB） |
 | 应用分区 | AB-only，每槽 1.875 MiB，剩余约 49% |
 | Flash 配置 | 4 MB，自定义 AB 分区表 |
-| DIRAM | 171,808 / 172,032 B（剩余 224 B） |
-| 正常模式 Free heap | 约 36,056 B |
-| Service 模式 Free heap | 约 44,904 B（HTTPD 16 KB 栈） |
+| DIRAM | 171,512 / 172,032 B（剩余 520 B） |
+| 正常模式 Free heap | 约 36,108 B |
+| Service 模式 Free heap | 约 44,804 B（HTTPD 16 KB 栈） |
 | PWM | 15 kHz，8 位 |
 | 电机引脚 | M1=GPIO5，M2=GPIO6，M3=GPIO3，M4=GPIO4 |

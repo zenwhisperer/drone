@@ -51,6 +51,13 @@ int main(void)
 
     flightConfigSet(NULL);
     CHECK("config can be cleared", flightConfigGet() == NULL);
+    const flight_config_t *def = flightConfigGetOrDefault();
+    CHECK("default config is available", def != NULL);
+    CHECK("default angle limit", def->max_angle == 30.0f);
+    CHECK("default yaw limit", def->max_yaw_rate == 90.0f);
+    CHECK("default thrust range", def->min_thrust == 1000.0f &&
+                                 def->max_thrust == 60000.0f);
+    CHECK("default X mode", def->x_mode == 1);
 
     printf("%s: %d failure(s)\n", failures ? "FAIL" : "PASS", failures);
     return failures ? 1 : 0;

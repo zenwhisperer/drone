@@ -2,6 +2,7 @@
 
 #include <math.h>
 #include <stddef.h>
+#include <string.h>
 
 static bool finiteInRange(float value, float min, float max)
 {
@@ -37,5 +38,6 @@ bool configValidate(const drone_config_t *cfg)
         return false;
     }
 
-    return cfg->auth_password[0] != '\0';
+    return cfg->auth_password[0] != '\0' &&
+           memchr(cfg->auth_password, '\0', sizeof(cfg->auth_password)) != NULL;
 }

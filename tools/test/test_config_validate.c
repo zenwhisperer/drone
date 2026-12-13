@@ -97,6 +97,10 @@ int main(void)
     CHECK("empty password rejected", !configValidate(&cfg));
 
     cfg = validConfig();
+    memset(cfg.auth_password, 'a', sizeof(cfg.auth_password));
+    CHECK("unterminated password rejected", !configValidate(&cfg));
+
+    cfg = validConfig();
     cfg.version++;
     CHECK("wrong version rejected", !configValidate(&cfg));
 

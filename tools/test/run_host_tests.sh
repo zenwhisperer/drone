@@ -23,6 +23,7 @@ echo "wifi_profile host test: PASS"
 
 cc -std=c11 -Wall -Wextra -Werror \
    -I "$ROOT/components/core/crazyflie/modules/interface" \
+   -I "$ROOT/components/core/crazyflie/utils/interface" \
    "$ROOT/tools/test/test_flight_config.c" \
    "$ROOT/components/core/crazyflie/modules/src/flight_config.c" \
    -lm -o "$OUT_DIR/test_flight_config"

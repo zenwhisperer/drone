@@ -15,14 +15,14 @@ void armStateInit(void)
     zeroSince = 0;
 }
 
-void armStateOnThrottle(uint16_t thrust, bool thrustLocked, uint32_t tick)
+void armStateOnThrottle(uint16_t thrust, bool thrustLocked, uint32_t now_ms)
 {
     const bool effectiveZero = thrustLocked || thrust == 0;
 
     if (effectiveZero) {
         if (!zeroActive) {
             zeroActive = true;
-            zeroSince = tick;
+            zeroSince = now_ms;
         }
         zeroSeen = true;
         return;
@@ -34,13 +34,13 @@ void armStateOnThrottle(uint16_t thrust, bool thrustLocked, uint32_t tick)
     }
 }
 
-void armStateTick(uint32_t tick)
+void armStateTick(uint32_t now_ms)
 {
     if (!armed || !zeroActive) {
         return;
     }
 
-    if ((uint32_t)(tick - zeroSince) >= ARM_ZERO_TIMEOUT_MS) {
+    if ((uint32_t)(now_ms - zeroSince) >= ARM_ZERO_TIMEOUT_MS) {
         armed = false;
         zeroActive = false;
     }

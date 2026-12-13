@@ -6,7 +6,14 @@
 ./tools/ota/build_all.sh
 ```
 
-产物：`dist/ESPDrone.bin`（仅应用镜像，约 1.0 MB），同时打印 SHA256。脚本会检查镜像不超过一个 OTA 槽（0x1e0000）。
+产物：`dist/ESPDrone.bin`（仅应用镜像，约 1.0 MB），同时打印 SHA256。脚本会检查镜像不超过一个 OTA 槽（0x1e0000），并拒绝使用非 AB 的 `sdkconfig`（必须是 4 MB、`partitions_ota_ab.csv`、OTA rollback 开启）。
+
+如果 `sdkconfig` 是旧的 2 MB/单应用配置：
+
+```bash
+rm sdkconfig
+idf.py -D IDF_TARGET=esp32s2 reconfigure
+```
 
 等价手动命令：
 

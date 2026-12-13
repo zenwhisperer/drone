@@ -31,6 +31,8 @@
 #include "FreeRTOS.h"
 #include "task.h"
 #include "semphr.h"
+#include "esp_ota_ops.h"
+#include "esp_partition.h"
 
 #include "version.h"
 #include "config.h"
@@ -75,6 +77,19 @@
 
 /* Private variable */
 static bool selftestPassed;
+
+static void rollbackPendingImageOnSelfTestFailure(void)
+{
+  const esp_partition_t *running = esp_ota_get_running_partition();
+  esp_ota_img_states_t state;
+  if (running != NULL &&
+      esp_ota_get_state_partition(running, &state) == ESP_OK &&
+      state == ESP_OTA_IMG_PENDING_VERIFY) {
+    DEBUG_PRINT("Self-test failed; rolling back pending OTA image.\n");
+    esp_err_t err = esp_ota_mark_app_invalid_rollback_and_reboot();
+    DEBUG_PRINTI("invalid rollback failed: %d", err);
+  }
+}
 static bool canFly;
 /* Motors stay inhibited until the throttle arming state machine arms. */
 static int8_t armedStateLog;
@@ -267,6 +282,7 @@ void systemTask(void *arg)
   else
   {
     selftestPassed = 0;
+    rollbackPendingImageOnSelfTestFailure();
     if (systemTest())
     {
       while(1)

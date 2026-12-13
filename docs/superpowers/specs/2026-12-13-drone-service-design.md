@@ -140,6 +140,10 @@ typedef struct {
 - 连接成功后后台维护重连；断开后自动重连当前网络，失败再按优先级切换。
 - 正常模式 Wi-Fi 使用 **APSTA**：SoftAP 保留给安卓 APP；STA 用于局域网。
 - Service 模式同样 APSTA：SoftAP 回退 + STA；便于 Web/OTA 访问。
+- **已解锁时禁止扫描/切换 STA**：避免扫描占走单射频导致 SoftAP 控制链路丢包；掉线后等落地再重连，现有 STA 连接保持不动。
+- OTA 上传期间暂停扫描/连接；上传结束后重启或恢复。
+- Wi-Fi 驱动使用 `WIFI_STORAGE_RAM`，并在启动前清空持久化 STA 配置；`GOT_IP` 时校验 SSID 必须属于已保存的启用配置，否则断开。
+- 全部配置被禁用时进入 OFF（D9 灭），不是错误快闪。
 
 ### 7.2 LED 状态（D9）
 
@@ -226,13 +230,16 @@ typedef struct {
 - 正常/Service 模式都识别当前槽：`slot`（运行槽）和 `active_flight_slot`（自检通过后写入的已确认槽）。
 - Service 模式上传目标：优先取 `active_flight_slot` 的另一个槽；若该槽等于运行槽或标记缺失，用 `esp_ota_get_next_update_partition(NULL)` 兜底。
 - 上传镜像检查：
-  - 应用描述符 `project_name == "ESPDrone"`；
-  - `version` 包含 `ota`（`PROJECT_VER` 如 `1.1.0-ota`）；
+  - **先读前 512 字节并校验应用描述符，再调用 `esp_ota_begin()`**，避免非镜像上传擦除备用槽；
+  - 应用描述符 `project_name == "ESPDrone"`（有界字符串比较）；
+  - `version` 包含 `ota`（`PROJECT_VER` 如 `1.1.0-ota`，有界查找）；
   - `esp_ota_end` 再做完整镜像校验（magic/checksum/长度）。
+- 运行镜像处于 `ESP_OTA_IMG_PENDING_VERIFY` 时拒绝 OTA，必须先正常重启/自检确认，避免在 fallback 未确认时覆盖唯一回退槽。
 - `esp_ota_end` 后 `esp_ota_set_boot_partition(update_slot)`，重启。
 - 新固件启动后：
-  - 自检成功（`systemWaitStart()` 返回）→ `esp_ota_mark_app_valid_cancel_rollback()` + 写 `active_flight_slot`；
-  - 自检失败/崩溃/未 mark valid → bootloader 在下次复位回滚旧槽。
+  - 自检成功（`systemWaitStart()` 返回）→ 先 `esp_ota_mark_app_valid_cancel_rollback()`，成功后再写 `active_flight_slot`；
+  - 自检失败且运行槽为 pending → `esp_ota_mark_app_invalid_rollback_and_reboot()` 自动回滚；
+  - 崩溃/未 mark valid → bootloader 在下次复位回滚旧槽。
 - 实测：`ota_0 ↔ ota_1` 双向切换、掉电/硬复位后保持新槽、损坏镜像被拒绝。
 - 已知限制：被拒绝的上传在 `esp_ota_begin` 后可能已擦除非活动槽的部分内容；拒绝后建议再做一次成功 OTA 恢复备用槽。两个槽都无效 → USB 救砖。
 
@@ -254,10 +261,10 @@ typedef struct {
 
 当前 Task 6 固件实测：
 
-- 静态 DIRAM：剩余 **224 B**（`.bss` 71,872 B，`.data` 20,816 B）。低于最初 2 KB 建议，是已知硬化项；Service 的 `drone_config_t` 已改到堆，HTTPD 16 KB 栈也在堆上。
-- 正常飞行模式：Free heap **36,056 B**（APSTA + 3 路配置管理器 + D9 + Service 入口任务），≥20 KB。
+- 静态 DIRAM：剩余 **520 B**（`.bss` 71,576 B，`.data` 20,816 B）。低于最初 2 KB 建议，是已知硬化项；Service 的 `drone_config_t`、HTTPD 16 KB 栈、Wi-Fi 3 路 profiles 都在堆上。
+- 正常飞行模式：Free heap **36,108 B**（APSTA + 3 路配置管理器 + D9 + Service 入口任务），≥20 KB。
 - Service 模式：`Free heap after HTTP start` **44,904 B**（含 HTTPD 16 KB 栈），≥20 KB。
-- App 镜像：**1,005,184 B**；AB 槽 1,875 KiB，余量约 49%。
+- App 镜像：**1,006,432 B**；AB 槽 1,875 KiB，余量约 49%。
 - 结论：runtime gate 通过；静态余量紧，后续任务不得再加大块静态缓冲，配置运行时使用堆或现有全局。
 - 后续若静态余量不足：把 `wifi_manager` 的 301 B profiles 等小静态块移到堆；不要缩减飞控任务栈。
 - PSRAM 当前未启用；不是默认方案。
@@ -286,23 +293,27 @@ typedef struct {
 - LAN OTA：`10.40.1.171/api/ota` 上传 1,002,976 B，约 8.5 秒；`ota_0 ↔ ota_1` 双向切换。
 - OTA 回滚确认：新槽自检后打印 `active flight slot N` + `OTA image confirmed on ota_N`；硬复位后仍从新槽启动。
 - 损坏镜像：非镜像/末字节翻转镜像均返回 400，运行槽不变；随后成功 OTA 恢复备用槽。
-- Web API：`tools/test/test_web_api.py` 安全用例 16/16 PASS；`--wifi-save` 18/18 PASS；`--negative-ota --image` 21/21 PASS。
+- Web API：`tools/test/test_web_api.py` 安全用例 22/22 PASS；`--wifi-save` 24/24 PASS；非镜像/损坏镜像拒绝路径 PASS（非镜像复测时未进入 esp_ota_begin）。
 - Web 根页面、Basic Auth 401、错误密码 401、malformed JSON 400、4 路 Wi-Fi 400。
 - 配置 POST 往返一致；Wi-Fi POST 先返回 200，延迟 1 秒断开 STA，随后自动重连。
 - `POST /api/boot {"slot":1}` 切换并重启成功。
 - Task 6：默认配置启动日志 `angle=30.0 yaw=90.0 thrust=1000-60000 trim=0.0/0.0 x=1`，PID `att 5.30/5.30/6.00 rate 190/190/120`；写入自定义配置后日志为 `angle=20.0 yaw=60.0 thrust=1500-50000 trim=3.0/0.0 x=0`、PID `att 7.50/5.30/6.00`；恢复默认后再次验证。
 - Task 6：越界配置 `max_angle=46` 被 API 400 拒绝且配置不变；硬复位后从 `ota_1` 启动并重新应用配置。
-- 未做：真实断电中断 OTA、启动即崩溃镜像回滚、双槽损坏 USB 救砖（Task 7）；带桨飞行验证。
+- 最终审查修复：arm 状态只在 stabilizer 任务用统一毫秒时基更新（双时基 bug 已移除）；已解锁时禁止 STA 扫描/切换，OTA 期间暂停扫描；非镜像上传在前 512 字节校验阶段被拒绝，串口无 `writing to ota_x`；自检失败对 pending 镜像自动回滚；构建/烧录脚本拒绝非 AB 的 `sdkconfig`。
+- 最终 Web API：22/22 安全用例、24/24 含 Wi-Fi 保存；非镜像 400 且未擦除备用槽。
+- 未做：真实断电中断 OTA、启动即崩溃镜像回滚、双槽损坏 USB 救砖（Task 7）；带桨飞行验证；armed 状态下 STA 门控的实时秒表验证（代码已改，需 props-off 人工确认）。
 
 ## 13. 风险/待确认
 
 1. **内存**：APSTA + Web/OTA 是最大风险；先做编译/起步内存验证。不达标按第 11 节顺序处理，不静默降级。
 2. **无 factory**：固件损坏只能 USB；用户已接受 AB-only。
-3. **正式解锁行为变化**：油门解锁会改变现有 bench/APP 行为；需要台架和首飞验证。
-4. **Web 配置持久化**：PID/trim/飞行模式需在飞行固件启动时应用；Service 模式不初始化飞控，需设计配置加载顺序。
-5. **3 路 Wi-Fi 自动切换**：扫描/重连策略、APSTA 稳定性、对飞控时序的影响需要实测。
-6. **D9 灯效**：正常模式不再显示 UDP 流量；如需要另行设计。
-7. **安全**：Basic Auth 默认密码；量产可写出厂唯一密码；签名 OTA 后续。
+3. **正式解锁行为变化**：双时基已修，但还需 props-off 的实时秒表复测和首飞验证。
+4. **Web 配置持久化**：已在正常启动前应用；仍需带桨飞行确认 PID/trim 方向。
+5. **3 路 Wi-Fi 自动切换**：已加 armed 时禁止扫描、OTA 时暂停扫描、SSID 白名单；仍需两个额外 2.4 GHz SSID 做实网切换测试。
+6. **D9 灯效**：上传 100 ms 快闪和连接瞬间的即时切换尚未实现；当前用连接/连接中/错误三态。
+7. **安全**：Basic Auth 默认密码；`/api/config` 会回显密码；SSID 用 innerHTML 渲染；无 CSRF token；量产前应改为只写密码、安全渲染和 Origin/Token 校验。
+8. **内存**：静态 DIRAM 仅剩 520 B；后续不得新增静态大缓冲。
+9. **低电压/电池**：Service 模式状态页无电池电压，OTA 无低电压拒绝；需硬件 PM 接入后补。
 
 ## 14. 实施顺序
 

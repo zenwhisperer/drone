@@ -62,6 +62,7 @@ static bool sensorsSelfTestPassed = false;
 static int emergencyStopTimeout = EMERGENCY_STOP_TIMEOUT_DISABLED;
 
 static bool checkStops;
+static bool lastArmed;
 
 #define PROPTEST_NBR_OF_VARIANCE_VALUES   100
 static bool startPropTest = false;
@@ -280,7 +281,7 @@ static void stabilizerTask(void* param)
   while(1) {
     // The sensor should unlock at 1kHz
     sensorsWaitDataReady();
-    armStateTick(tick);
+    armStateTick(pdTICKS_TO_MS(xTaskGetTickCount()));
 
     if (startPropTest != false) {
       // TODO: What happens with estimator when we run tests after startup?
@@ -312,7 +313,8 @@ static void stabilizerTask(void* param)
       sitAwUpdateSetpoint(&setpoint, &sensorData, &state);
       //collisionAvoidanceUpdateSetpoint(&setpoint, &sensorData, &state, tick);
 
-      armStateOnThrottle((uint16_t) setpoint.thrust, false, tick);
+      armStateOnThrottle((uint16_t) setpoint.thrust, false,
+                         pdTICKS_TO_MS(xTaskGetTickCount()));
 
       controller(&control, &setpoint, &sensorData, &state, tick);
 
@@ -325,6 +327,10 @@ static void stabilizerTask(void* param)
       }
 
       checkStops = systemIsArmed();
+      if (checkStops != lastArmed) {
+        lastArmed = checkStops;
+        DEBUG_PRINTI("Armed=%d", checkStops);
+      }
       if (emergencyStop || (systemIsArmed() == false)) {
         powerStop();
       } else {

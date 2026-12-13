@@ -93,7 +93,7 @@ void attitudeControllerInit(const float updateDt)
   pidSetIntegralLimit(&pidPitch, PID_PITCH_INTEGRATION_LIMIT);
   pidSetIntegralLimit(&pidYaw,   PID_YAW_INTEGRATION_LIMIT);
 
-  const flight_config_t *cfg = flightConfigGet();
+  const flight_config_t *cfg = flightConfigGetOrDefault();
   if (cfg != NULL) {
     pidSetKp(&pidRollRate,  cfg->rate_kp[0]);
     pidSetKi(&pidRollRate,  cfg->rate_ki[0]);

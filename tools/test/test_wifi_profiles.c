@@ -26,5 +26,11 @@ int main(void)
     count = wifiProfileSort(profiles, 3, order, 1);
     assert(count <= 1);
 
+    for (size_t i = 0; i < 3; i++) {
+        profiles[i].enabled = false;
+    }
+    count = wifiProfileSort(profiles, 3, order, 3);
+    assert(count == 0);
+
     return 0;
 }

@@ -36,6 +36,7 @@
 #include "config_store.h"
 #include "flight_config.h"
 #include "ota_update.h"
+#include "wifi_manager.h"
 #define DEBUG_MODULE "APP_MAIN"
 #include "debug_cf.h"
 
@@ -105,6 +106,7 @@ void app_main()
     }
 
     serviceModeEntryInit();
+    wifiManagerSetFlightActiveCallback(systemIsArmed);
     applyStoredFlightConfig();
 
     /*Initialize the platform.*/

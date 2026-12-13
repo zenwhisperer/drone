@@ -23,6 +23,7 @@ extern const char index_html_end[] asm("_binary_index_html_end");
 
 #define HTTP_BODY_MAX 4096
 #define OTA_CHUNK 2048
+#define OTA_CHECK_BYTES 512
 
 static const char *TAG = "SERVICE_HTTP";
 static drone_config_t *s_cfg;
@@ -379,6 +380,14 @@ static esp_err_t configHandler(httpd_req_t *req)
     return sendOk(req);
 }
 
+static esp_err_t otaError(httpd_req_t *req, httpd_err_code_t status,
+                          const char *message)
+{
+    esp_err_t err = httpd_resp_send_err(req, status, message);
+    wifiManagerPause(false);
+    return err;
+}
+
 static esp_err_t otaHandler(httpd_req_t *req)
 {
     if (requireAuth(req) != ESP_OK) {
@@ -390,30 +399,60 @@ static esp_err_t otaHandler(httpd_req_t *req)
         return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "empty image");
     }
 
-    esp_err_t err = otaUpdateBegin(total);
-    if (err != ESP_OK) {
-        return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "OTA begin failed");
-    }
-
     uint8_t *buffer = malloc(OTA_CHUNK);
     if (buffer == NULL) {
-        otaUpdateAbort();
-        return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "no memory");
+        return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR,
+                                   "no memory");
     }
 
+    wifiManagerPause(true);
+
+    /* Read and validate the descriptor before esp_ota_begin() erases the
+     * inactive slot. A rejected upload must not destroy the fallback image. */
+    const size_t check_len = total < OTA_CHECK_BYTES ? total : OTA_CHECK_BYTES;
     size_t received = 0;
+    while (received < check_len) {
+        int r = httpd_req_recv(req, (char *)buffer + received,
+                               check_len - received);
+        if (r <= 0) {
+            free(buffer);
+            return otaError(req, HTTPD_400_BAD_REQUEST, "upload interrupted");
+        }
+        received += (size_t)r;
+    }
+
+    esp_err_t err = otaUpdateCheckImage(buffer, received);
+    if (err != ESP_OK) {
+        free(buffer);
+        return otaError(req, HTTPD_400_BAD_REQUEST, "invalid image");
+    }
+
+    err = otaUpdateBegin(total);
+    if (err != ESP_OK) {
+        free(buffer);
+        return otaError(req, HTTPD_400_BAD_REQUEST,
+                        "OTA unavailable (pending image?)");
+    }
+
+    err = otaUpdateWrite(buffer, received);
+    if (err != ESP_OK) {
+        free(buffer);
+        otaUpdateAbort();
+        return otaError(req, HTTPD_400_BAD_REQUEST, "image rejected");
+    }
+
     while (received < total) {
         int r = httpd_req_recv(req, (char *)buffer, OTA_CHUNK);
         if (r <= 0) {
             free(buffer);
             otaUpdateAbort();
-            return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "upload interrupted");
+            return otaError(req, HTTPD_400_BAD_REQUEST, "upload interrupted");
         }
         err = otaUpdateWrite(buffer, (size_t)r);
         if (err != ESP_OK) {
             free(buffer);
             otaUpdateAbort();
-            return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "image rejected");
+            return otaError(req, HTTPD_400_BAD_REQUEST, "image rejected");
         }
         received += (size_t)r;
     }
@@ -421,7 +460,7 @@ static esp_err_t otaHandler(httpd_req_t *req)
 
     err = otaUpdateEnd();
     if (err != ESP_OK) {
-        return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "OTA finish failed");
+        return otaError(req, HTTPD_400_BAD_REQUEST, "OTA finish failed");
     }
 
     sendOk(req);

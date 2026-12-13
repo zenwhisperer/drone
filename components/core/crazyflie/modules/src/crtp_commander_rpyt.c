@@ -33,7 +33,6 @@
 #include "crtp.h"
 #include "flight_config.h"
 #include "param.h"
-#include "arm_state.h"
 #include "FreeRTOS.h"
 #include "task.h"
 #include "num.h"
@@ -88,10 +87,8 @@ static bool posSetMode = false;
 
 void crtpCommanderRpytInit(void)
 {
-  const flight_config_t *cfg = flightConfigGet();
-  if (cfg != NULL) {
-    yawMode = cfg->x_mode ? XMODE : PLUSMODE;
-  }
+  const flight_config_t *cfg = flightConfigGetOrDefault();
+  yawMode = cfg->x_mode ? XMODE : PLUSMODE;
 }
 
 /**
@@ -173,18 +170,12 @@ static void yawModeUpdate(setpoint_t *setpoint)
 void crtpCommanderRpytDecodeSetpoint(setpoint_t *setpoint, CRTPPacket *pk)
 {
   struct CommanderCrtpLegacyValues *values = (struct CommanderCrtpLegacyValues*)pk->data;
-  const flight_config_t *cfg = flightConfigGet();
+  const flight_config_t *cfg = flightConfigGetOrDefault();
 
-  float minThrust = MIN_THRUST;
-  float maxThrust = MAX_THRUST;
-  float maxAngle = 180.0f;
-  float maxYawRate = 360.0f;
-  if (cfg != NULL) {
-    minThrust = cfg->min_thrust;
-    maxThrust = cfg->max_thrust;
-    maxAngle = cfg->max_angle;
-    maxYawRate = cfg->max_yaw_rate;
-  }
+  const float minThrust = cfg->min_thrust;
+  const float maxThrust = cfg->max_thrust;
+  const float maxAngle = cfg->max_angle;
+  const float maxYawRate = cfg->max_yaw_rate;
 
   if (commanderGetActivePriority() == COMMANDER_PRIORITY_DISABLE) {
     thrustLocked = true;
@@ -211,7 +202,8 @@ void crtpCommanderRpytDecodeSetpoint(setpoint_t *setpoint, CRTPPacket *pk)
     setpoint->mode.z = modeDisable;
   }
 
-  armStateOnThrottle((uint16_t) setpoint->thrust, thrustLocked, xTaskGetTickCount());
+  // Arming is updated by the stabilizer task from the final setpoint, using a
+  // single millisecond timebase. Do not arm from this CRTP task.
 
   // roll/pitch
   if (posHoldMode) {

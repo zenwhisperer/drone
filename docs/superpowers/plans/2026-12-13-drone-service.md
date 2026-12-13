@@ -374,7 +374,7 @@ Expected: connection refused/404. (API tests were added after the server skeleto
 
 - [x] **Step 4: Build/flash and run API tests**
 
-Run `python tools/test/test_web_api.py --host <ip> --password espdrone`. Result: 16/16 safe tests PASS; with `--wifi-save`, 18/18 PASS (save returns 200 before the delayed reconnect); with `--negative-ota --image`, 21/21 PASS. Service free heap after HTTP start: 44,908 B. Normal-mode free heap: 36,384 B.
+Run `python tools/test/test_web_api.py --host <ip> --password espdrone`. Result: 22/22 safe tests PASS; with `--wifi-save`, 24/24 PASS (save returns 200 before the delayed reconnect); with `--negative-ota --image`, 21/21 PASS. Service free heap after HTTP start: 44,904 B. Normal-mode free heap: 36,108 B.
 
 - [x] **Step 5: OTA A/B test**
 
@@ -420,7 +420,7 @@ git commit -m "feat: add service web backend, config store and OTA"
 
 - [x] **Step 3: Build/flash/bench test**
 
-Default boot log: `angle=30.0 yaw=90.0 thrust=1000-60000 trim=0.0/0.0 x=1`, PID `att 5.30/5.30/6.00 rate 190/190/120`. Custom config via web (`att_kp=7.5`, `trim_roll=3`, `max_angle=20`, `max_yaw_rate=60`, `thrust=1500..50000`, `x_mode=0`) produced `angle=20.0 yaw=60.0 thrust=1500-50000 trim=3.0/0.0 x=0` and PID `att 7.50/5.30/6.00`; defaults restored and verified again. Out-of-range config rejected with 400; hard reset after OTA booted `ota_1` and re-applied config. Normal heap 35,960 B; static DIRAM free 224 B; image 1,005,040 B. No-prop flight test remains for the human.
+Default boot log: `angle=30.0 yaw=90.0 thrust=1000-60000 trim=0.0/0.0 x=1`, PID `att 5.30/5.30/6.00 rate 190/190/120`. Custom config via web (`att_kp=7.5`, `trim_roll=3`, `max_angle=20`, `max_yaw_rate=60`, `thrust=1500..50000`, `x_mode=0`) produced `angle=20.0 yaw=60.0 thrust=1500-50000 trim=3.0/0.0 x=0` and PID `att 7.50/5.30/6.00`; defaults restored and verified again. Out-of-range config rejected with 400; hard reset after OTA booted `ota_1` and re-applied config. Normal heap 36,108 B; static DIRAM free 520 B; image 1,006,432 B. No-prop flight test remains for the human.
 
 - [x] **Step 4: Commit**
 

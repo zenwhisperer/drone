@@ -52,35 +52,85 @@ static const esp_partition_t *selectTarget(void)
     return target;
 }
 
-static esp_err_t checkImageContract(void)
+static bool descriptorFieldEquals(const char *field, size_t field_size,
+                                  const char *expected)
 {
-    if (s_header_len < OTA_DESC_OFFSET + sizeof(esp_app_desc_t)) {
-        return ESP_ERR_INVALID_STATE;
+    char buffer[33];
+    const size_t len = strnlen(field, field_size);
+    if (len >= sizeof(buffer)) {
+        return false;
+    }
+    memcpy(buffer, field, len);
+    buffer[len] = '\0';
+    return strcmp(buffer, expected) == 0;
+}
+
+static bool descriptorFieldContains(const char *field, size_t field_size,
+                                    const char *needle)
+{
+    char buffer[33];
+    size_t len = strnlen(field, field_size);
+    if (len >= sizeof(buffer)) {
+        len = sizeof(buffer) - 1;
+    }
+    memcpy(buffer, field, len);
+    buffer[len] = '\0';
+    return strstr(buffer, needle) != NULL;
+}
+
+esp_err_t otaUpdateCheckImage(const void *data, size_t len)
+{
+    if (data == NULL ||
+        len < OTA_DESC_OFFSET + sizeof(esp_app_desc_t)) {
+        return ESP_ERR_INVALID_SIZE;
     }
 
     const esp_app_desc_t *desc =
-        (const esp_app_desc_t *)(s_header + OTA_DESC_OFFSET);
+        (const esp_app_desc_t *)((const uint8_t *)data + OTA_DESC_OFFSET);
     if (desc->magic_word != ESP_APP_DESC_MAGIC_WORD) {
         ESP_LOGW(TAG, "bad app descriptor magic");
         return ESP_ERR_INVALID_ARG;
     }
-    if (strncmp(desc->project_name, "ESPDrone", sizeof(desc->project_name)) != 0) {
-        ESP_LOGW(TAG, "unexpected project: %.32s", desc->project_name);
+    if (!descriptorFieldEquals((const char *)desc->project_name,
+                               sizeof(desc->project_name), "ESPDrone")) {
+        ESP_LOGW(TAG, "unexpected project name");
         return ESP_ERR_INVALID_ARG;
     }
-    if (strstr(desc->version, "ota") == NULL) {
-        ESP_LOGW(TAG, "image version lacks ota marker: %.32s", desc->version);
+    if (!descriptorFieldContains((const char *)desc->version,
+                                 sizeof(desc->version), "ota")) {
+        ESP_LOGW(TAG, "image version lacks ota marker");
         return ESP_ERR_INVALID_ARG;
+    }
+    return ESP_OK;
+}
+
+static esp_err_t checkImageContract(void)
+{
+    esp_err_t err = otaUpdateCheckImage(s_header, s_header_len);
+    if (err != ESP_OK) {
+        return err;
     }
 
+    const esp_app_desc_t *desc =
+        (const esp_app_desc_t *)(s_header + OTA_DESC_OFFSET);
     s_contract_ok = true;
-    ESP_LOGI(TAG, "OTA image %s %s accepted", desc->project_name, desc->version);
+    ESP_LOGI(TAG, "OTA image %.32s %.32s accepted",
+             desc->project_name, desc->version);
     return ESP_OK;
 }
 
 esp_err_t otaUpdateBegin(size_t total_size)
 {
     if (s_in_progress || total_size == 0) {
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    const esp_partition_t *running = esp_ota_get_running_partition();
+    esp_ota_img_states_t running_state;
+    if (running != NULL &&
+        esp_ota_get_state_partition(running, &running_state) == ESP_OK &&
+        running_state == ESP_OTA_IMG_PENDING_VERIFY) {
+        ESP_LOGW(TAG, "running image is pending verification; reboot first");
         return ESP_ERR_INVALID_STATE;
     }
 
@@ -221,22 +271,20 @@ void otaUpdateConfirmBoot(void)
         return;
     }
 
+    esp_ota_img_states_t state;
+    if (esp_ota_get_state_partition(running, &state) == ESP_OK &&
+        state == ESP_OTA_IMG_PENDING_VERIFY) {
+        esp_err_t err = esp_ota_mark_app_valid_cancel_rollback();
+        if (err != ESP_OK) {
+            ESP_LOGW(TAG, "confirm OTA image failed: %s", esp_err_to_name(err));
+            return;
+        }
+        ESP_LOGI(TAG, "OTA image confirmed on %s", running->label);
+    }
+
     if (configStoreInit() == ESP_OK &&
         configStoreGetActiveSlot() != slot &&
         configStoreSetActiveSlot((uint8_t)slot) == ESP_OK) {
         ESP_LOGI(TAG, "active flight slot %d", slot);
-    }
-
-    esp_ota_img_states_t state;
-    if (esp_ota_get_state_partition(running, &state) != ESP_OK ||
-        state != ESP_OTA_IMG_PENDING_VERIFY) {
-        return;
-    }
-
-    esp_err_t err = esp_ota_mark_app_valid_cancel_rollback();
-    if (err == ESP_OK) {
-        ESP_LOGI(TAG, "OTA image confirmed on %s", running->label);
-    } else {
-        ESP_LOGW(TAG, "confirm OTA image failed: %s", esp_err_to_name(err));
     }
 }
