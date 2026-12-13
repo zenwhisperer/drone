@@ -39,15 +39,17 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--host", required=True)
     parser.add_argument("--port", type=int, default=2390)
+    parser.add_argument("--thrust", type=int, default=1200,
+                        help="low thrust just above min_thrust (default 1200)")
     args = parser.parse_args()
 
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     try:
         send_phase(sock, args.host, args.port, 0, 0.6)
-        send_phase(sock, args.host, args.port, 30000, 0.6)   # arm
-        send_phase(sock, args.host, args.port, 0, 0.5)       # still armed
-        send_phase(sock, args.host, args.port, 0, 0.7)       # >1 s -> disarm
-        send_phase(sock, args.host, args.port, 30000, 0.5)   # re-arm
+        send_phase(sock, args.host, args.port, args.thrust, 0.6)   # arm
+        send_phase(sock, args.host, args.port, 0, 0.5)             # still armed
+        send_phase(sock, args.host, args.port, 0, 0.7)             # >1 s -> disarm
+        send_phase(sock, args.host, args.port, args.thrust, 0.5)   # re-arm
         print(f"t={time.monotonic():.2f}s stop sending (link loss)", flush=True)
         time.sleep(1.0)
     finally:

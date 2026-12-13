@@ -420,7 +420,7 @@ git commit -m "feat: add service web backend, config store and OTA"
 
 - [x] **Step 3: Build/flash/bench test**
 
-Default boot log: `angle=30.0 yaw=90.0 thrust=1000-60000 trim=0.0/0.0 x=1`, PID `att 5.30/5.30/6.00 rate 190/190/120`. Custom config via web (`att_kp=7.5`, `trim_roll=3`, `max_angle=20`, `max_yaw_rate=60`, `thrust=1500..50000`, `x_mode=0`) produced `angle=20.0 yaw=60.0 thrust=1500-50000 trim=3.0/0.0 x=0` and PID `att 7.50/5.30/6.00`; defaults restored and verified again. Out-of-range config rejected with 400; hard reset after OTA booted `ota_1` and re-applied config. Normal heap 36,108 B; static DIRAM free 520 B; image 1,006,432 B. No-prop flight test remains for the human.
+Default boot log: `angle=30.0 yaw=90.0 thrust=1000-60000 trim=0.0/0.0 x=1`, PID `att 5.30/5.30/6.00 rate 190/190/120`. Custom config via web (`att_kp=7.5`, `trim_roll=3`, `max_angle=20`, `max_yaw_rate=60`, `thrust=1500..50000`, `x_mode=0`) produced `angle=20.0 yaw=60.0 thrust=1500-50000 trim=3.0/0.0 x=0` and PID `att 7.50/5.30/6.00`; defaults restored and verified again. Out-of-range config rejected with 400; hard reset after OTA booted `ota_1` and re-applied config. Normal heap 36,108 B; static DIRAM free 520 B; image 1,006,560 B. No-prop flight test remains for the human.
 
 - [x] **Step 4: Commit**
 
@@ -440,17 +440,17 @@ git commit -m "feat: apply web config to PID, trim and flight modes"
 - Modify: `docs/zh_CN/control_architecture.md` (add OTA/service/arm sections)
 - Create: `docs/zh_CN/ota_service_guide.md`
 
-- [ ] **Step 1: Write build/flash scripts**
+- [x] **Step 1: Write build/flash scripts**
 
-- `build_all.sh`: build flight app with `build-ab`; copy `ESPDrone.bin`.
-- `flash_bootstrap.sh`: `idf.py erase-flash` + flash bootloader/partition/ota_0; verify `esptool` image.
+- `build_all.sh`: build flight app with `build-ota`; copy `ESPDrone.bin`; reject non-AB sdkconfig and oversize images.
+- `flash_bootstrap.sh`: safe non-erase flash by default; `--erase` + `ERASE` confirmation for full recovery; verify `esptool image_info`.
 - Include a USB recovery procedure.
 
-- [ ] **Step 2: Run a fresh USB bootstrap and acceptance checklist**
+- [x] **Step 2: Run a fresh USB bootstrap and acceptance checklist**
 
-Execute the spec §12 tests 1–14; record results in `docs/zh_CN/ota_service_guide.md`.
+Executed the spec §12 tests and recorded results in `docs/zh_CN/ota_service_guide.md`: full erase + re-provision PASS; live low-thrust arm timing PASS; OTA interrupted by hard reset PASS; forced self-test-failure image auto-rollback PASS; corrupt image rejection 28/28; multi-profile fallback PASS. Remaining: true physical power cut, low voltage, D9 visual, two real SSIDs, all-disabled D9 confirmation.
 
-- [ ] **Step 3: Commit**
+- [x] **Step 3: Commit**
 
 ```bash
 git add tools/ota docs/zh_CN

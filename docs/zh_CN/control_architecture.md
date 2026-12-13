@@ -515,7 +515,7 @@ if (thrustLocked || (rawThrust < MIN_THRUST)) {
 | ESP-IDF | v5.5.6 |
 | Target | `esp32s2` |
 | 板型 | `CONFIG_TARGET_ESP32_S2_DRONE_V1_2=y` |
-| 固件大小 | 1,006,432 B（约 982 KB） |
+| 固件大小 | 1,006,560 B（约 982 KB） |
 | 应用分区 | AB-only，每槽 1.875 MiB，剩余约 49% |
 | Flash 配置 | 4 MB，自定义 AB 分区表 |
 | DIRAM | 171,512 / 172,032 B（剩余 520 B） |

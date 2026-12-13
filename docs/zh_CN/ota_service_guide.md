@@ -157,22 +157,23 @@ OTA_UPDATE: OTA image confirmed on ota_1
 
 | # | 项目 | 状态 | 证据 / 说明 |
 |---:|---|---|---|
-| 1 | USB 烧录 AB，`ota_0` 启动，自检通过 | PASS（非擦除） | `flash_bootstrap.sh` 非擦除路径已验证，保留 Wi-Fi；`stabilizerTest=1`、`systemStart ! selftestPassed = 1`。全片擦除未执行 |
-| 2 | 油门解锁、1 s 零油门上锁、失联上锁 | CODE FIXED + HOST TEST | 审查发现双时基导致立即上锁；已改为 stabilizer 单一时基，`test_arm_state` PASS。带桨/不带桨的实时秒表复测待人工确认（props off） |
+| 1 | USB 烧录 AB，`ota_0` 启动，自检通过 | PASS（擦除 + 非擦除） | 非擦除路径保留 Wi-Fi；`flash_bootstrap.sh --erase --yes` 全片擦除后重新烧录 `ota_0`、写回 `wifi_cfg`，`systemStart ! selftestPassed = 1` |
+| 2 | 油门解锁、1 s 零油门上锁、失联上锁 | PASS（实时，低推力 1200） | `Armed=1` → 零油门约 1.1 s 后 `Armed=0` → 再解锁 → 停止发送约 1 s 后 `Armed=0`；`radio gated while armed/paused` 出现 |
 | 3 | 正常 APSTA，STA 连接，D9 状态 | PARTIAL | STA IP 日志通过；D9 视觉状态未逐项记录 |
-| 4 | STA 断开自动重连/切换 | PARTIAL | 保存 Wi-Fi 后断开→18 s 内重连通过；3 路切换待额外 SSID |
+| 4 | STA 断开自动重连/切换 | PARTIAL | 保存 Wi-Fi 后自动重连；不存在的高优先网络被跳过并连接 `@YJ`；两个真实 2.4 GHz 网络间切换仍待额外 SSID |
 | 5 | SW1 3 s 进入 Service，飞行中忽略 | PASS（人工） | Task 4 人工确认；命令入口台架通过 |
 | 6 | Service APSTA、Web、Wi-Fi/配置保存 | PASS | 本指南第 4 节；安全 API 22/22，含 Wi-Fi 保存 24/24 |
 | 7 | Web 认证错误密码 401 | PASS | `test_web_api.py` |
 | 8 | OTA A/B 双向、`active_flight_slot` 正确 | PASS | `ota_0 ↔ ota_1`，硬复位保持新槽 |
 | 9 | 损坏镜像拒绝，当前槽不变 | PASS | 非镜像与末字节翻转镜像均 400 |
-| 10 | 启动即崩溃/自检失败回滚 | IMPLEMENTED, NOT TESTED | 自检失败时对 pending 镜像调用 `esp_ota_mark_app_invalid_rollback_and_reboot()`；需要故意构造失败镜像验证 |
-| 11 | OTA 中断电 | NOT TESTED | 当前槽不受影响的设计已确认，未做真实断电 |
+| 10 | 启动即崩溃/自检失败回滚 | PASS（强制失败镜像） | 临时构建 `pass=false` 镜像写入 `ota_0`；启动后自动复位回 `ota_1`，随后重新 OTA 修复 `ota_0` |
+| 11 | OTA 中断电/复位 | PASS（硬复位模拟） | 限速上传 `ota_1` 中途硬复位；重启后运行槽仍为 `ota_0`，未完成槽未被选择；随后成功 OTA 修复 |
 | 12 | Service STA 掉线 SoftAP 仍可访问 | PARTIAL | STA 掉线重连通过；SoftAP 端未同时验证 |
 | 13 | 低电压警告/拒绝 | NOT TESTED | 需可调电源 |
-| 14 | 双槽损坏 USB 救砖 | SCRIPT READY | `flash_bootstrap.sh --erase` 已语法检查/帮助验证；非擦除烧录已验证，全片擦除未执行（需人工确认） |
+| 14 | 双槽损坏 USB 救砖 | PASS | `flash_bootstrap.sh --erase --yes` 全片擦除 + 重新烧录成功；`image_info` checksum/hash valid；Wi-Fi 用 `wifi_cfg` 镜像恢复 |
+| 15 | 全部 Wi-Fi 禁用 → OFF | PARTIAL | 主机测试覆盖 `wifiProfileSort=0`；实机保存全部禁用后串口捕获不完整，随后用 `wifi_cfg` 镜像恢复，未单独确认 D9 灭 |
 
-USB bootstrap 实测：`./tools/ota/flash_bootstrap.sh -p /dev/ttyUSB0` 成功，`image_info` 校验通过，配置和 Wi-Fi 保留。
+USB bootstrap 实测：`./tools/ota/flash_bootstrap.sh -p /dev/ttyUSB0` 成功，`image_info` 校验通过，配置和 Wi-Fi 保留。全片擦除后用 `/tmp/opencode/wifi_cfg.bin`（`wifi_cfg` 分区镜像）恢复 `@YJ`。
 
 已完成的自动化测试：
 
@@ -187,7 +188,7 @@ python3 tools/test/test_web_api.py --host <IP> --negative-ota --image dist/ESPDr
 
 - 正常飞行模式 Free heap：**36,108 B**
 - Service 模式 `Free heap after HTTP start`：**44,904 B**
-- App 镜像：**1,006,432 B**（AB 槽余量约 49%）
+- App 镜像：**1,006,560 B**（AB 槽余量约 49%）
 - 静态 DIRAM 剩余：**520 B**（比审查前 224 B 改善；仍偏紧，后续不要新增大块静态缓冲）
 
 ---

@@ -220,15 +220,21 @@ static void wifiManagerTask(void *arg)
 {
     (void)arg;
 
+    bool gated = false;
     for (;;) {
         if (!radioAllowed()) {
             /* Never scan/switch channels while armed or during an OTA. Keep an
              * existing association, but do not disturb the SoftAP link. */
+            if (!gated) {
+                ESP_LOGI(TAG, "radio gated while armed/paused");
+                gated = true;
+            }
             s_state = s_connected ? WIFI_STATE_CONNECTED : WIFI_STATE_OFF;
             wifiLedSet(s_connected);
             vTaskDelay(pdMS_TO_TICKS(1000));
             continue;
         }
+        gated = false;
 
         if (s_profiles == NULL) {
             s_state = WIFI_STATE_OFF;
