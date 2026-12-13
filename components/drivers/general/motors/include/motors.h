@@ -172,6 +172,7 @@ void motorsDeInit(const MotorPerifDef **motorMapSelect);
  * the sequence M1 to M4.
  */
 bool motorsTest(void);
+bool motorsAreIdle(void);
 
 /**
  * Set the PWM ratio of the motor 'id'

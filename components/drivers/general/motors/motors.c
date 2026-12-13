@@ -204,7 +204,6 @@ bool motorsTest(void)
     if (!isInit || !isHealthy || motorMap == NULL) {
         return false;
     }
-
 #ifdef CONFIG_MOTORS_STARTUP_TEST
     for (size_t i = 0; i < sizeof(MOTORS) / sizeof(*MOTORS); i++) {
         if (motorMap[i]->drvType == BRUSHED) {
@@ -228,6 +227,19 @@ bool motorsTest(void)
 #endif
 
     return isHealthy;
+}
+
+bool motorsAreIdle(void)
+{
+    if (!isInit) {
+        return true;
+    }
+    for (int i = 0; i < NBR_OF_MOTORS; i++) {
+        if (motor_ratios[i] != 0) {
+            return false;
+        }
+    }
+    return true;
 }
 
 // Ithrust is thrust mapped for 65536 <==> 60 grams
